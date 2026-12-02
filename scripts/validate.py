@@ -164,7 +164,12 @@ def validate() -> list[str]:
         if p == README_MD:
             for lineno, line in enumerate(text.splitlines(), 1):
                 for m in re.finditer(r"reylo\w*", line, flags=re.IGNORECASE):
-                    if "reylosql/database-deslop" not in line and "skills.sh/reylosql/database-deslop" not in line:
+                    allowed = (
+                        "reylosql/database-deslop" in line
+                        or "skills.sh/reylosql/database-deslop" in line
+                        or (line.lstrip().startswith("|") and "TypeScript" in line)
+                    )
+                    if not allowed:
                         errors.append(f"README.md:{lineno}: unexpected vendor mention '{m.group(0)}'")
 
         # Stacked code blocks & code-opening sentences

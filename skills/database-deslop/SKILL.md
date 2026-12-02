@@ -62,8 +62,7 @@ Rules tagged `[audit]` apply in both modes; rules tagged `[design]` are defaults
 
 - `tx-missing-boundary` `[audit]`: Wrap multi-write business units in a transaction; never pass the global client/pool inside a `tx` callback.
 - `tx-auto-sync-prod` `[audit]`: Disable schema auto-sync (`synchronize: true`, `AutoMigrate`, `hbm2ddl.auto=update`, `sync({ alter: true })`, `EnsureCreated`) in production.
-- `ssot-derived-column` `[audit]`: Replace app-maintained derived columns (`total_cents`, `full_name`) with queries, views, generated columns (`VIRTUAL` `[PG18+]`), or measured materialized views `[PG]`.
-- `ssot-redundant-state` `[audit]`: Collapse contradictory boolean/timestamp pairs (`is_verified` + `verified_at`) into one column or bind them with a `CHECK` constraint.
+- `ssot-derived-state` `[audit]`: Replace app-maintained derived columns (`total_cents`, `full_name`) and contradictory boolean/timestamp pairs (`is_verified` + `verified_at`) with queries, views, generated columns (`VIRTUAL` `[PG18+]`), measured materialized views `[PG]`, or `CHECK`-bound pairs.
 - `ssot-accidental-copy` `[audit]`: Stop copying mutable parent columns onto child tables; preserve intentional point-in-time snapshots (e.g., invoice prices).
 - `ssot-app-only-invariant` `[audit]`: Enforce uniqueness, enums, ranges, and foreign keys in SQL rather than trusting code-only casts (`$type<>()`, code-only enums, FK-less ORM relations).
 - `ssot-null-constraints` `[audit]`: Remember `CHECK (x > 0)` passes `NULL` without `NOT NULL`, and standard `UNIQUE` allows multiple `NULL`s (use `UNIQUE NULLS NOT DISTINCT` `[PG15+]` or a partial unique index `[PG/SQLite]`).
@@ -81,7 +80,7 @@ Rules tagged `[audit]` apply in both modes; rules tagged `[design]` are defaults
 - `conc-find-or-create-unique` `[audit]`: Verify a real `UNIQUE` constraint backs `get_or_create` / `find_or_create_by` / `firstOrCreate` / `FirstOrCreate` / `connectOrCreate`, and flag helpers that still race without atomic `ON CONFLICT`.
 - `rt-n-plus-one` `[audit]`: Eliminate loop queries, serializer/template/GraphQL lazy-loading cascades, and `Promise.all(ids.map(findOne))` with bounded eager loads or single-query SQL.
 - `rt-cartesian-explosion` `[audit]`: Replace flat multi-collection `LEFT JOIN` / multi-`Include` / multi-`JOIN FETCH` queries with split queries, `LATERAL`, or aggregated subqueries.
-- `rt-bulk-write-loop` `[audit]`: Collapse row-by-row write loops into batched inserts/updates (`UNNEST`, `jsonb_to_recordset`, `CREATE MANY`/bulk APIs), noting any bypassed ORM hooks or validations.
+- `rt-bulk-write-loop` `[audit]`: Collapse row-by-row write loops into batched inserts/updates (`UNNEST`, `jsonb_to_recordset`, `createMany`/bulk APIs), noting any bypassed ORM hooks or validations.
 - `rt-tx-external-io` `[audit]`: Keep transactions DB-only; move Stripe/HTTP/email/LLM side effects to a Transactional Outbox with idempotency keys and claim recovery.
 - `rt-pool-and-timeouts` `[audit]`: Never instantiate a new DB client/pool per request; attach pool `'error'` listeners; never run `Promise.all` on one transaction connection; configure PgBouncer prepared statements and explicit timeouts (`statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout`, SQLite `WAL` + per-connection `busy_timeout`).
 - `rt-app-side-filtering` `[audit]`: Push large-table filtering, sorting, aggregation, existence checks, and streaming exports into SQL instead of buffering full tables in memory.

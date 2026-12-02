@@ -1,6 +1,6 @@
-# Pending Migrations & Zero-Downtime DDL
+# Pending Migrations, Dev/CI Parity & Zero-Downtime DDL
 
-Tool-agnostic migration and DDL safety rules for Pillar 4 across Postgres (14–18), MySQL (8.0 / 8.4), and SQLite (3.37+). **Audit DDL locking and safety on pending migrations only** — already-applied historical migrations are immutable, so judge modeling defects on the resulting schema rather than flagging past DDL.
+Tool-agnostic migration, dev/CI database fidelity, and DDL safety rules for Pillar 4 across Postgres (14–18), MySQL (8.0 / 8.4), and SQLite (3.37+). **Audit DDL locking and safety on pending migrations only** — already-applied historical migrations are immutable, so judge modeling defects on the resulting schema rather than flagging past DDL.
 
 ## Contents
 
@@ -9,13 +9,13 @@ Tool-agnostic migration and DDL safety rules for Pillar 4 across Postgres (14–
 3. [Zero-Downtime Postgres DDL](#3-zero-downtime-postgres-ddl)
 4. [Expand-and-Contract Rollouts](#4-expand-and-contract-rollouts)
 5. [MySQL & SQLite Migration Traps](#5-mysql--sqlite-migration-traps)
-6. [Upgrade Testing & Workflow Safety](#6-upgrade-testing--workflow-safety)
+6. [Prod-Parity Dev DBs, Migration Replay & Upgrade Safety](#6-prod-parity-dev-dbs-migration-replay--upgrade-safety)
 
 ## 1. Closing ORM DSL Blind Spots
 
-ORM schema languages (`schema.prisma`, Drizzle `schema.ts`, Rails `schema.rb`) frequently omit database-native primitives (`CHECK` constraints, partial/expression indexes, generated columns, exclusion constraints, domains, views, triggers, RLS policies, SQLite `STRICT` tables).
+ORM schema languages (`schema.prisma`, Drizzle `schema.ts`, TypeORM entities) frequently omit database-native primitives (`CHECK` constraints, partial/expression indexes, generated columns, exclusion constraints, domains, views, triggers, RLS policies, SQLite `STRICT` tables).
 
-- **Add missing primitives via custom SQL migrations** (see [orm-and-round-trips.md](orm-and-round-trips.md#3-primitive-by-orm-support-matrix) for per-ORM commands, including switching Rails to `structure.sql`).
+- **Add missing primitives via custom SQL migrations** (see [orm-and-round-trips.md](orm-and-round-trips.md#3-primitive-by-stack-support-matrix) for per-tool commands).
 - **Protect SQL-only objects across introspection/push cycles.** Running `db pull` alone does not drop objects from a live database, but a subsequent schema push, generated migration, or fresh test-database restore from the truncated DSL will silently omit or drop them. Diff every generated migration before applying.
 
 ## 2. Reviewing Pending Generated DDL
@@ -30,7 +30,7 @@ Read the raw SQL of every pending migration before running it against shared env
 
 ### Non-blocking indexes (`CONCURRENTLY`)
 
-On new or offline tables, plain `CREATE INDEX` is fine. On large live tables, plain `CREATE INDEX` holds a `SHARE` lock blocking all writes until complete — build outside a transaction block with `CONCURRENTLY` (see [orm-and-round-trips.md](orm-and-round-trips.md#3-primitive-by-orm-support-matrix) for per-tool transaction opt-outs; Drizzle Kit's built-in migrator cannot leave a transaction):
+On new or offline tables, plain `CREATE INDEX` is fine. On large live tables, plain `CREATE INDEX` holds a `SHARE` lock blocking all writes until complete — build outside a transaction block with `CONCURRENTLY` (see [orm-and-round-trips.md](orm-and-round-trips.md#3-primitive-by-stack-support-matrix) for per-tool transaction opt-outs; Drizzle Kit's built-in migrator cannot leave a transaction):
 
 ```sql
 -- Run outside BEGIN ... COMMIT
@@ -145,13 +145,24 @@ Old application releases continue serving while migrations deploy. Never drop a 
 - Retyping a column read by a Postgres view fails unless the migration drops and recreates dependent views around the alteration.
 - Postgres cannot partition an existing plain table in place (`ALTER TABLE ... PARTITION BY` does not exist); plan an explicit copy/cutover rather than letting a diff tool emit `DROP TABLE` + `CREATE TABLE`.
 
-## 6. Upgrade Testing & Workflow Safety
+## 6. Prod-Parity Dev DBs, Migration Replay & Upgrade Safety
 
-- **Never edit an already-applied migration.** Write a new forward migration instead.
-- **Keep cluster-wide provisioning separate from schema migrations.** Statements like `ALTER SYSTEM`, `CREATE DATABASE`, or cross-database writes (`other_db.table`) break ephemeral test/CI replays. (Keep role creation in environment bootstrap scripts when RLS policies reference specific roles.)
-- **Use a direct/unpooled connection for migrations** that rely on session-level settings (`SET`, advisory locks). Note that a standalone `CREATE INDEX CONCURRENTLY` does not require a session pool, but migration runners themselves typically hold session advisory locks.
-- **Guard destructive commands by target identity/privilege, not `CI`.** Resetting an isolated CI test database is normal; block `db push --accept-data-loss`, `reset`, and `wipe` via role permissions and explicit environment checks on staging/production targets.
-- **Test the upgrade path, not only empty-DB replay.** Replaying migrations from scratch misses breaking interactions with live rows and older app versions. Test `previous_schema + realistic legacy rows → pending migrations → new_schema`, add one **accept** and one **reject** write per claimed invariant, and run read-only violation queries on staging/production before tightening constraints:
+### Mirror production in dev and test
+
+Testing against a mismatched or stripped-down database lets dialect bugs, missing constraints, and locking regressions slip straight to production:
+
+- **Match engine and major version.** Flag projects that run SQLite in dev/tests against Postgres or MySQL in production (different type enforcement, null semantics, locking, DDL transactions, and SQL syntax), or that drift major versions (e.g., Postgres 14 locally vs. 18 in prod).
+- **Match extensions, settings, and roles.** Install the same extensions (`pg_jsonschema`, `pg_trgm`, `btree_gist`, `pgcrypto`), locale/collation, `TimeZone`, MySQL `sql_mode`, and non-superuser RLS application role in dev and test databases as in production.
+- **Do not judge query plans or lock times from a 10-row seed.** Keep a realistic seed or sanitized clone available when tuning indexes or validating DDL lock risk.
+
+### Test upgrades against realistic data (not only empty-DB replay)
+
+Replaying migrations against an empty database catches syntax errors and drift, but misses how pending DDL interacts with existing rows:
+
+- **Replay migrations against a same-engine test DB** (locally or in CI): test `previous_schema + realistic legacy rows → pending migrations → new_schema`, and pair each claimed invariant with one **accept** and one **reject** write.
+- **Dry-run against a prod-like branch or staging clone when available:** if the stack already supports database branching or a nightly sanitized staging restore, running pending migrations there catches real legacy-row violations and realistic lock times before prod deploy. Treat this as an opt-in safety lever where infrastructure exists, not a hard requirement — and never pull unmasked production PII into untrusted PR runs.
+
+Run read-only pre-checks on staging/production before tightening live constraints:
 
 ```sql
 -- Pre-check rows violating a planned CHECK constraint
@@ -164,3 +175,10 @@ where c.post_id is not null
   and not exists (select 1 from posts p where p.id = c.post_id)
 limit 20;
 ```
+
+### Workflow safety invariants
+
+- **Never edit an already-applied migration.** Write a new forward migration instead.
+- **Keep cluster-wide provisioning separate from schema migrations.** Statements like `ALTER SYSTEM`, `CREATE DATABASE`, or cross-database writes (`other_db.table`) break ephemeral test/CI replays. (Keep role creation in environment bootstrap scripts when RLS policies reference specific roles.)
+- **Use a direct/unpooled connection for migrations** that rely on session-level settings (`SET`, advisory locks). Note that a standalone `CREATE INDEX CONCURRENTLY` does not require a session pool, but migration runners themselves typically hold session advisory locks.
+- **Guard destructive commands by target identity/privilege, not `CI`.** Resetting an isolated CI test database is normal; block `db push --accept-data-loss`, `reset`, and `wipe` via role permissions and explicit environment checks on staging/production targets.

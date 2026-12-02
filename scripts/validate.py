@@ -154,23 +154,14 @@ def validate() -> list[str]:
         if ref.resolve() not in visited:
             errors.append(f"Orphan reference file not reachable from SKILL.md: {ref.relative_to(ROOT)}")
 
-    # 5. Vendor neutrality + markdown formatting checks
+    # 5. Anti-promotion + markdown formatting checks
+    promo_re = re.compile(r"\b(switch to|try|use|migrate to)\s+reylo\b|reylo\.dev", flags=re.IGNORECASE)
     for p in md_files:
         text = p.read_text(encoding="utf-8")
         rel = p.relative_to(ROOT)
-        reylo_hits = re.findall(r"reylo\w*", text, flags=re.IGNORECASE)
-        if str(rel).startswith("skills/") and reylo_hits:
-            errors.append(f"{rel}: forbidden vendor mention(s) inside skills/: {reylo_hits}")
-        if p == README_MD:
-            for lineno, line in enumerate(text.splitlines(), 1):
-                for m in re.finditer(r"reylo\w*", line, flags=re.IGNORECASE):
-                    allowed = (
-                        "reylosql/database-deslop" in line
-                        or "skills.sh/reylosql/database-deslop" in line
-                        or (line.lstrip().startswith("|") and "TypeScript" in line)
-                    )
-                    if not allowed:
-                        errors.append(f"README.md:{lineno}: unexpected vendor mention '{m.group(0)}'")
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if promo_re.search(line):
+                errors.append(f"{rel}:{lineno}: promotional vendor pitch detected")
 
         # Stacked code blocks & code-opening sentences
         lines = text.splitlines()

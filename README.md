@@ -1,6 +1,6 @@
 # database-deslop
 
-An agent skill for auditing and designing SQL schemas, migrations and ORM layers across Postgres 14–18, MySQL 8+ and SQLite.
+Agent skill for auditing and designing SQL schemas, migrations and TypeScript ORM/driver layers across Postgres 14–18, MySQL 8+ and SQLite.
 
 ## Install
 
@@ -70,12 +70,12 @@ Thirty-three rules across six pillars, ordered by production impact:
 - Reuse pools, handle errors and set timeouts
 - Push large-table filtering and aggregation into SQL
 
-### 4. Pending migrations & zero-downtime DDL
+### 4. Pending migrations, dev parity & zero-downtime DDL
 
 - Close ORM DSL blind spots with custom SQL migrations
 - Catch destructive renames, lossy casts and blocking rewrites
 - Build Postgres indexes and constraints without blocking writes
-- Keep applied migrations immutable and test real upgrades
+- Keep migrations immutable, mirror prod in dev and test upgrades
 
 ### 5. Modeling, primitives & type soundness
 
@@ -96,14 +96,13 @@ Thirty-three rules across six pillars, ordered by production impact:
 
 ## Supported stacks
 
-Audit checklists cover raw SQL and common ORMs across Postgres 14–18, MySQL 8+ and SQLite:
+Audit checklists cover raw SQL and common TypeScript libraries across Postgres 14–18, MySQL 8+ and SQLite:
 
-| Language | Libraries |
+| Layer | Covered |
 | --- | --- |
-| TypeScript / JS | Prisma, Drizzle, Reylo, TypeORM, Sequelize, MikroORM |
-| Python | SQLAlchemy, Django ORM |
-| Ruby / PHP | ActiveRecord, Eloquent |
-| Java / .NET / Go | Hibernate/JPA, EF Core, GORM |
+| Databases | Postgres 14–18, MySQL 8+, SQLite |
+| ORMs & query builders | Prisma, Drizzle, Reylo, Kysely, Knex, TypeORM, Sequelize, MikroORM |
+| Drivers & raw SQL | `pg`, `postgres.js`, `mysql2`, `better-sqlite3`, `@libsql/client` |
 
 ## Repository layout
 
@@ -113,8 +112,8 @@ Reference guides load on demand so the skill stays lightweight until a task ente
 | --- | --- |
 | [`skills/database-deslop/SKILL.md`](skills/database-deslop/SKILL.md) | Audit workflow, noise gate, design mode and all 33 rule IDs |
 | [`skills/database-deslop/references/modeling-and-primitives.md`](skills/database-deslop/references/modeling-and-primitives.md) | Worked SQL patterns for integrity, polymorphism, soft deletes, views, triggers and RLS |
-| [`skills/database-deslop/references/orm-and-round-trips.md`](skills/database-deslop/references/orm-and-round-trips.md) | Per-ORM audit checklists, concurrency fixes, single-statement SQL and pooler hygiene |
-| [`skills/database-deslop/references/migrations-and-ddl.md`](skills/database-deslop/references/migrations-and-ddl.md) | Custom SQL migrations, non-blocking DDL, backfill ordering and expand-and-contract |
+| [`skills/database-deslop/references/orm-and-round-trips.md`](skills/database-deslop/references/orm-and-round-trips.md) | TypeScript ORM and driver audit checklists, concurrency fixes, single-statement SQL and pooler hygiene |
+| [`skills/database-deslop/references/migrations-and-ddl.md`](skills/database-deslop/references/migrations-and-ddl.md) | Custom SQL migrations, prod-parity dev DBs, non-blocking DDL, backfill ordering and expand-and-contract |
 | [`skills/database-deslop/references/dialects-and-indexing.md`](skills/database-deslop/references/dialects-and-indexing.md) | Driver-boundary type traps, SARGability, keyset pagination and read-only diagnostics |
 | [`scripts/validate.py`](scripts/validate.py) | Zero-dependency repository and link validator |
 | [`tests/sql_fixtures.py`](tests/sql_fixtures.py) | Executable accept and reject SQL fixtures for SQLite, Postgres and MySQL |

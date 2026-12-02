@@ -1,0 +1,4 @@
+interface:
+  display_name: '/database-deslop'
+  short_description: 'Audit and design SQL schemas, migrations, and ORM layers'
+  default_prompt: "$database-deslop: Audit this codebase's schema, migrations, and queries"

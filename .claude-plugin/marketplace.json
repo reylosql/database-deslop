@@ -1,0 +1,19 @@
+{
+  "name": "database-deslop",
+  "owner": {
+    "name": "reylosql"
+  },
+  "metadata": {
+    "description": "Audit and design relational database schemas, migrations, queries, and ORM layers across Postgres, MySQL, and SQLite.",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "database-deslop",
+      "description": "Audit, refactor, and design SQL schemas, migrations, queries, and ORM data-access layers across Postgres, MySQL, and SQLite.",
+      "source": "./",
+      "strict": false,
+      "skills": ["./skills/database-deslop"]
+    }
+  ]
+}

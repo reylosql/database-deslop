@@ -13,14 +13,12 @@ Database Deslop audits and guides SQL schemas, migrations, queries, and TypeScri
 
 Load only the reference files needed for the task:
 
-| Priority | Pillar | Default Impact | Prefixes | Reference |
-| --- | --- | --- | --- | --- |
-| 1 | Integrity, Transactions & Single Source of Truth | `CRITICAL` | `ssot-`, `tx-` | [modeling-and-primitives.md](references/modeling-and-primitives.md), [orm-and-round-trips.md](references/orm-and-round-trips.md) |
-| 2 | Security, Multi-Tenancy & Raw SQL | `CRITICAL` | `sec-` | [modeling-and-primitives.md](references/modeling-and-primitives.md), [orm-and-round-trips.md](references/orm-and-round-trips.md) |
-| 3 | Concurrency, Scaling Round Trips & Connections | `HIGH` | `conc-`, `rt-` | [orm-and-round-trips.md](references/orm-and-round-trips.md) |
-| 4 | Pending Migrations, Dev/CI Parity & Zero-Downtime DDL | `HIGH` | `ddl-` | [migrations-and-ddl.md](references/migrations-and-ddl.md) |
-| 5 | Modeling, Primitives & Type Soundness | `MEDIUM-HIGH` | `model-`, `prim-`, `type-` | [modeling-and-primitives.md](references/modeling-and-primitives.md), [dialects-and-indexing.md](references/dialects-and-indexing.md) |
-| 6 | Query Planner, Indexing & SQL Semantics | `MEDIUM` | `idx-`, `sql-` | [dialects-and-indexing.md](references/dialects-and-indexing.md) |
+| Reference | Covers | Rules |
+| --- | --- | --- |
+| [modeling-and-primitives.md](references/modeling-and-primitives.md) | Integrity constraints, polymorphism, keys, soft deletes, composite tenant FKs, RLS, and DB primitives | 3–6, 8–9, 23–27 |
+| [orm-and-round-trips.md](references/orm-and-round-trips.md) | Transactions, concurrency, TypeScript ORM/driver checklists, single-statement SQL, and pooler hygiene | 1–2, 7, 10–18 |
+| [migrations-and-ddl.md](references/migrations-and-ddl.md) | Custom SQL migrations, pending DDL safety, non-blocking Postgres DDL, expand-and-contract, and prod-parity dev DBs | 19–22 |
+| [dialects-and-indexing.md](references/dialects-and-indexing.md) | JS/TS driver-boundary precision, SARGability, keyset pagination, SQL traps, and read-only diagnostics | 28–33 |
 
 ## Audit mode
 
@@ -40,10 +38,10 @@ Load only the reference files needed for the task:
 Engine & version · TS ORM/driver & version · Migration tool & CI DB · Pooler/timeouts observed
 
 ### Findings (ordered by demonstrated impact)
-- `path/to/file:line` `[rule-id]` (confirmed | lead) — Triggering input or interleaving → consequence → smallest in-stack fix → verification.
+- `path/to/file:line` (#N, confirmed | lead) — **<Rule title>**: Triggering input or interleaving → consequence → smallest in-stack fix → verification.
 
 ### Checked & Clean
-- <pillar or area>: ✓ pass
+- <area>: ✓ pass
 ```
 
 ## Design mode
@@ -54,57 +52,57 @@ Engine & version · TS ORM/driver & version · Migration tool & CI DB · Pooler/
 4. Pair each claimed invariant with one **accept** test and one **reject** test on a scratch database matching production's engine and major version, plus an upgrade test over realistic legacy rows when changing an existing table.
 5. Note rolling-deploy compatibility whenever a migration alters or removes live columns or constraints.
 
-## Quick rule index
+## Rules (ordered by production impact)
 
-Rules tagged `[audit]` apply in both modes; rules tagged `[design]` are defaults for new tables and queries, not audit defects on existing schemas. Load the mapped reference file for exact SQL, dialect equivalents, and TypeScript stack fixes.
+Rules tagged `[audit]` apply in both modes; rules tagged `[design]` are defaults for new tables and queries, not audit defects on existing schemas. Load the mapped reference file above for exact SQL, dialect equivalents, and TypeScript stack fixes.
 
-### 1. Integrity, transactions & single source of truth
+### Integrity & transactions
 
-- `tx-missing-boundary` `[audit]`: Wrap multi-write business units in a transaction; never pass the global `db`/`pool`/`sql` client inside a `tx` callback.
-- `tx-auto-sync-prod` `[audit]`: Disable schema auto-sync (`synchronize: true`, `sequelize.sync({ alter: true })`, `prisma db push`, `drizzle-kit push`) against shared or production databases.
-- `ssot-derived-state` `[audit]`: Replace app-maintained derived columns (`total_cents`, `full_name`) and contradictory boolean/timestamp pairs (`is_verified` + `verified_at`) with queries, views, generated columns (`VIRTUAL` `[PG18+]`), measured materialized views `[PG]`, or `CHECK`-bound pairs.
-- `ssot-accidental-copy` `[audit]`: Stop copying mutable parent columns onto child tables; preserve intentional point-in-time snapshots (e.g., invoice prices).
-- `ssot-app-only-invariant` `[audit]`: Enforce uniqueness, enums, ranges, and foreign keys in SQL rather than trusting TypeScript-only types (`$type<>()`, Drizzle `text({ enum })`, Prisma/Drizzle FK-less relations, hand-written Kysely interfaces).
-- `ssot-null-constraints` `[audit]`: Remember `CHECK (x > 0)` passes `NULL` without `NOT NULL`, and standard `UNIQUE` allows multiple `NULL`s (use `UNIQUE NULLS NOT DISTINCT` `[PG15+]` or a partial unique index `[PG/SQLite]`).
+1. **Wrap multi-write units in a transaction** `[audit]`: Wrap multi-write business units in a transaction; never pass the outer `db`/`pool`/`sql` client inside a `tx` callback.
+2. **Disable schema auto-sync in production** `[audit]`: Disable schema auto-sync (`synchronize: true`, `sequelize.sync({ alter: true })`, `prisma db push`, `drizzle-kit push`) against shared or production databases.
+3. **Replace derived columns and redundant flags** `[audit]`: Replace app-maintained derived columns (`total_cents`, `full_name`) and contradictory boolean/timestamp pairs (`is_verified` + `verified_at`) with queries, views, generated columns (`VIRTUAL` `[PG18+]`), measured materialized views `[PG]`, or `CHECK`-bound pairs.
+4. **Don't copy mutable parent columns** `[audit]`: Stop copying mutable parent columns onto child tables; preserve intentional point-in-time snapshots (e.g., invoice prices).
+5. **Enforce invariants in SQL, not just TypeScript** `[audit]`: Enforce uniqueness, enums, ranges, and foreign keys in SQL rather than trusting TypeScript-only types (`$type<>()`, Drizzle `text({ enum })`, Prisma/Drizzle FK-less relations, hand-written Kysely interfaces).
+6. **Guard `CHECK` and `UNIQUE` against `NULL`** `[audit]`: Remember `CHECK (x > 0)` passes `NULL` without `NOT NULL`, and standard `UNIQUE` allows multiple `NULL`s (use `UNIQUE NULLS NOT DISTINCT` `[PG15+]` or a partial unique index `[PG/SQLite]`).
 
-### 2. Security, multi-tenancy & raw SQL
+### Security & multi-tenancy
 
-- `sec-raw-sql-injection` `[audit]`: Parameterize all values; audit unsafe raw-SQL entry points (`$queryRawUnsafe`, `sql.raw(...)`, `sql.unsafe(...)`, interpolated `knex.raw()` / `query()`).
-- `sec-composite-tenant-fk` `[audit]`: Enforce co-tenancy across relationships with composite foreign keys `(tenant_id, parent_id)` so child rows cannot reference another tenant's parent.
-- `sec-rls-hardening` `[audit]`: On Postgres RLS tables, enforce `USING` and `WITH CHECK`, run under a non-superuser/non-`BYPASSRLS` role, use `NULLIF(current_setting(..., true), '')` with `SET LOCAL`, add `WITH (security_invoker = true)` `[PG15+]` on views over RLS tables, and lock down `SECURITY DEFINER` helpers (`SET search_path = ''`, private schema, `REVOKE EXECUTE`).
+7. **Parameterize every raw-SQL entry point** `[audit]`: Parameterize all values; audit unsafe raw-SQL entry points (`$queryRawUnsafe`, `sql.raw(...)`, `sql.unsafe(...)`, interpolated `knex.raw()` / `query()`).
+8. **Enforce multi-tenancy with composite FKs** `[audit]`: Enforce co-tenancy across relationships with composite foreign keys `(tenant_id, parent_id)` so child rows cannot reference another tenant's parent.
+9. **Harden Postgres RLS, views, and `SECURITY DEFINER`** `[audit]`: On Postgres RLS tables, enforce `USING` and `WITH CHECK`, run under a non-superuser/non-`BYPASSRLS` role, use `NULLIF(current_setting(..., true), '')` with `SET LOCAL`, add `WITH (security_invoker = true)` `[PG15+]` on views over RLS tables, and lock down `SECURITY DEFINER` helpers (`SET search_path = ''`, private schema, `REVOKE EXECUTE`).
 
-### 3. Concurrency, scaling round trips & connections
+### Concurrency, round trips, & connections
 
-- `conc-lost-update` `[audit]`: Protect concurrent read-modify-write paths with atomic SQL (`UPDATE ... WHERE ...`), optimistic version checks, or `SELECT ... FOR UPDATE` (plus SQLite `BEGIN IMMEDIATE` for write txns).
-- `conc-lock-ordering-retries` `[audit]`: Acquire multi-row locks in deterministic key order to prevent deadlocks, account for InnoDB gap locks under `REPEATABLE READ` `[MySQL]`, and retry transient `40001`/`40P01`/`1213` failures around the whole transaction with bounded attempts.
-- `conc-find-or-create-unique` `[audit]`: Verify a real `UNIQUE` constraint backs `findOrCreate` / `connectOrCreate` / `upsert`, and flag helpers that still race without atomic `ON CONFLICT`.
-- `rt-n-plus-one` `[audit]`: Eliminate loop queries, serializer/GraphQL resolver lazy-loading cascades, and `Promise.all(ids.map(findOne))` with bounded eager loads or single-query SQL.
-- `rt-cartesian-explosion` `[audit]`: Replace flat multi-collection `LEFT JOIN`s (TypeORM multi-`relations`, Sequelize `hasMany` without `separate: true`, MikroORM `LoadStrategy.JOINED`) with split queries, `LATERAL`, or aggregated subqueries.
-- `rt-bulk-write-loop` `[audit]`: Collapse row-by-row write loops into batched inserts/updates (`UNNEST`, `jsonb_to_recordset`, `createMany` / `bulkCreate` / multi-row `.values()`), noting any bypassed ORM hooks or validations.
-- `rt-tx-external-io` `[audit]`: Keep transactions DB-only; move Stripe/HTTP/email/LLM side effects to a Transactional Outbox with idempotency keys and claim recovery.
-- `rt-pool-and-timeouts` `[audit]`: Reuse one shared client/pool per process (and `globalThis` singleton in dev HMR), release checked-out clients in `finally`, attach `pg` pool `'error'` listeners, never run `Promise.all` on one transaction connection, configure PgBouncer/Supavisor prepared statements (`prepare: false`), and set explicit timeouts (`statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout`, SQLite `WAL` + per-connection `busy_timeout`).
-- `rt-app-side-filtering` `[audit]`: Push large-table filtering, sorting, aggregation, existence checks, and streaming exports into SQL instead of buffering full tables in Node/JS memory.
+10. **Prevent lost updates on read-modify-write** `[audit]`: Protect concurrent read-modify-write paths with atomic SQL (`UPDATE ... WHERE ...`), optimistic version checks, or `SELECT ... FOR UPDATE` (plus SQLite `BEGIN IMMEDIATE` for write txns).
+11. **Order multi-row locks and retry whole transactions** `[audit]`: Acquire multi-row locks in deterministic key order to prevent deadlocks, account for InnoDB gap locks under `REPEATABLE READ` `[MySQL]`, and retry transient `40001`/`40P01`/`1213` failures around the whole transaction with bounded attempts.
+12. **Back find-or-create with unique constraints** `[audit]`: Verify a real `UNIQUE` constraint backs `findOrCreate` / `connectOrCreate` / `upsert`, and flag helpers that still race without atomic `ON CONFLICT`.
+13. **Eliminate N+1 query loops** `[audit]`: Eliminate loop queries, serializer/GraphQL resolver lazy-loading cascades, and `Promise.all(ids.map(findOne))` with bounded eager loads or single-query SQL.
+14. **Split multi-collection Cartesian joins** `[audit]`: Replace flat multi-collection `LEFT JOIN`s (TypeORM multi-`relations`, Sequelize `hasMany` without `separate: true`, MikroORM `LoadStrategy.JOINED`) with split queries, `LATERAL`, or aggregated subqueries.
+15. **Batch row-by-row write loops** `[audit]`: Collapse row-by-row write loops into batched inserts/updates (`UNNEST`, `jsonb_to_recordset`, `createMany` / `bulkCreate` / multi-row `.values()`), noting any bypassed ORM hooks or validations.
+16. **Keep external I/O out of transactions** `[audit]`: Keep transactions DB-only; move Stripe/HTTP/email/LLM side effects to a Transactional Outbox with idempotency keys and claim recovery.
+17. **Share pools, handle errors, and set timeouts** `[audit]`: Reuse one shared client/pool per process (and `globalThis` singleton in dev HMR), release checked-out clients in `finally`, attach `pg` pool `'error'` listeners, never run `Promise.all` on one transaction connection, configure PgBouncer/Supavisor prepared statements (`prepare: false`), and set explicit timeouts (`statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout`, SQLite `WAL` + per-connection `busy_timeout`).
+18. **Filter, sort, and aggregate in SQL** `[audit]`: Push large-table filtering, sorting, aggregation, existence checks, and streaming exports into SQL instead of buffering full tables in Node/JS memory.
 
-### 4. Pending migrations, dev/CI parity & zero-downtime DDL
+### Migrations, dev parity, & DDL
 
-- `ddl-dsl-blind-spots` `[audit]`: Add DB primitives missing from an ORM schema DSL via custom SQL migrations, and verify `db pull`/push workflows will not drop them.
-- `ddl-unsafe-pending` `[audit]`: Review *pending* migrations for silent `DROP`+`ADD` renames, lossy casts, blocking table rewrites (including adding `STORED` generated columns), missing `lock_timeout`, and MySQL implicit DDL commits.
-- `ddl-nonblocking-pg` `[audit]`: On large live Postgres tables, build indexes `CONCURRENTLY` (never `IF NOT EXISTS` on retries), add `CHECK`/`FK` with `NOT VALID` → repair stragglers → `VALIDATE` (with `NOT NULL` check bridge on `[PG12–17]`), batch backfills outside DDL transactions, and use expand-and-contract for live drops and `CHECK`/JSON Schema changes.
-- `ddl-immutable-and-safe` `[audit]`: Never edit applied migrations; mirror production's engine, major version, and extensions in dev/test databases (no SQLite-in-test / Postgres-in-prod swaps); test pending upgrades against realistic legacy rows (using CI replay or a staging/branch dry run where available); guard destructive commands by target identity/privilege and use direct connections when DDL needs session state or advisory locks.
+19. **Add missing SQL primitives via custom migrations** `[audit]`: Add DB primitives missing from an ORM schema DSL via custom SQL migrations, and verify `db pull`/push workflows will not drop them.
+20. **Audit pending DDL for renames, casts, and rewrites** `[audit]`: Review *pending* migrations for silent `DROP`+`ADD` renames, lossy casts, blocking table rewrites (including adding `STORED` generated columns), missing `lock_timeout`, and MySQL implicit DDL commits.
+21. **Build Postgres indexes and constraints non-blockingly** `[audit]`: On large live Postgres tables, build indexes `CONCURRENTLY` (never `IF NOT EXISTS` on retries), add `CHECK`/`FK` with `NOT VALID` → repair stragglers → `VALIDATE` (with `NOT NULL` check bridge on `[PG12–17]`), batch backfills outside DDL transactions, and use expand-and-contract for live drops and `CHECK`/JSON Schema changes.
+22. **Keep migrations immutable and mirror prod in dev** `[audit]`: Never edit applied migrations; mirror production's engine, major version, and extensions in dev/test databases (no SQLite-in-test / Postgres-in-prod swaps); test pending upgrades against realistic legacy rows (using CI replay or a staging/branch dry run where available); guard destructive commands by target identity/privilege and use direct connections when DDL needs session state or advisory locks.
 
-### 5. Modeling, primitives & type soundness
+### Modeling, primitives, & types
 
-- `model-first-normal-form` `[audit]`: Replace comma-separated lists and numbered columns (`tag1, tag2`) with child/junction tables or native arrays `[PG]` where appropriate.
-- `model-polymorphism` `[audit]`: Pick polymorphism by invariants and host support: for variant payloads (no outbound FKs), weigh nullable columns + per-type `CHECK`, JSON Schema `CHECK` (`pg_jsonschema` where available / `JSON_SCHEMA_VALID` `[MySQL 8.0.17+]`), or plain null-safe JSON `CHECK`s; for polymorphic references needing real FKs, use exclusive-arc FKs (respecting MySQL `CHECK` + FK-action limits) or a shared parent rather than FK-less `target_type` + `target_id` (excluding library-owned tables and append-only audit logs).
-- `model-key-and-partition-hygiene` `[design]`: Declare real FKs (and per-connection `PRAGMA foreign_keys = ON` `[SQLite]`), prevent duplicate join edges via composite PK or `UNIQUE (a_id, b_id)`, prefer monotonic keys (`IDENTITY` / `UUIDv7` `[PG18+]`) on clustered-PK engines, and partition instead of creating per-month/per-tenant tables.
-- `model-soft-delete-consequences` `[audit]`: Flag broken `UNIQUE` constraints, leaked deleted rows, or unbounded PII retention on soft-deleted tables rather than the column's existence alone.
-- `prim-db-over-hooks` `[design]`: Prefer generated columns, views (`security_invoker`), partial/expression indexes, exclusion constraints `[PG]`, surgical triggers (session-bypass only, no stale-write rollback), `LANGUAGE sql STABLE` functions `[PG]`, and `SKIP LOCKED` queues over fragile ORM hooks.
-- `type-boundary-precision` `[audit]`: Prevent silent `BIGINT` truncation past `2^53 - 1` (`mysql2` default numbers, `pg` `setTypeParser(20, Number)`, `Number(bigint)`, Drizzle `mode: "number"`), `NUMERIC`/`DECIMAL` float/JSON rounding, microsecond cursor truncation through JS `Date` / `Date.parse()`, mixed local/UTC zoneless timestamps, Postgres array `NULL` elements where TS assumes `string[]`, and MySQL `utf8mb3` or non-strict overrides.
-- `type-dialect-defaults` `[design]`: Prefer `TIMESTAMPTZ` `[PG]` / UTC `DATETIME(6)` `[MySQL]` / ISO-8601 UTC `[SQLite]`, `SQLite STRICT` for hand-written schemas, lowercase `snake_case` PG identifiers, and `IDENTITY` over `SERIAL`/`MONEY`.
+23. **Enforce First Normal Form** `[audit]`: Replace comma-separated lists and numbered columns (`tag1, tag2`) with child/junction tables or native arrays `[PG]` where appropriate.
+24. **Use sound polymorphism patterns** `[audit]`: Pick polymorphism by invariants and host support: for variant payloads (no outbound FKs), weigh nullable columns + per-type `CHECK`, JSON Schema `CHECK` (`pg_jsonschema` where available / `JSON_SCHEMA_VALID` `[MySQL 8.0.17+]`), or plain null-safe JSON `CHECK`s; for polymorphic references needing real FKs, use exclusive-arc FKs (respecting MySQL `CHECK` + FK-action limits) or a shared parent rather than FK-less `target_type` + `target_id` (excluding library-owned tables and append-only audit logs).
+25. **Declare real FKs, join uniqueness, and monotonic keys** `[design]`: Declare real FKs (and per-connection `PRAGMA foreign_keys = ON` `[SQLite]`), prevent duplicate join edges via composite PK or `UNIQUE (a_id, b_id)`, prefer monotonic keys (`IDENTITY` / `UUIDv7` `[PG18+]`) on clustered-PK engines, and partition instead of creating per-month/per-tenant tables.
+26. **Fix uniqueness and PII retention on soft deletes** `[audit]`: Flag broken `UNIQUE` constraints, leaked deleted rows, or unbounded PII retention on soft-deleted tables rather than the column's existence alone.
+27. **Prefer database primitives over ORM hooks** `[design]`: Prefer generated columns, views (`security_invoker`), partial/expression indexes, exclusion constraints `[PG]`, surgical triggers (session-bypass only, no stale-write rollback), `LANGUAGE sql STABLE` functions `[PG]`, and `SKIP LOCKED` queues over fragile ORM hooks.
+28. **Prevent `BIGINT`, decimal, and timestamp truncation** `[audit]`: Prevent silent `BIGINT` truncation past `2^53 - 1` (`mysql2` default numbers, `pg` `setTypeParser(20, Number)`, `Number(bigint)`, Drizzle `mode: "number"`), `NUMERIC`/`DECIMAL` float/JSON rounding, microsecond cursor truncation through JS `Date` / `Date.parse()`, mixed local/UTC zoneless timestamps, Postgres array `NULL` elements where TS assumes `string[]`, and MySQL `utf8mb3` or non-strict overrides.
+29. **Use sound dialect types and `snake_case` names** `[design]`: Prefer `TIMESTAMPTZ` `[PG]` / UTC `DATETIME(6)` `[MySQL]` / ISO-8601 UTC `[SQLite]`, `SQLite STRICT` for hand-written schemas, lowercase `snake_case` PG identifiers, and `IDENTITY` over `SERIAL`/`MONEY`.
 
-### 6. Query planner, indexing & SQL semantics
+### Indexing & SQL queries
 
-- `idx-sargable-and-search` `[audit]`: Keep indexed columns bare in predicates, use expression indexes or range bounds, escape `LIKE` wildcards (`\`, `%`, `_`) instead of unindexed `strpos` (noting `starts_with` `[PG15+]` needs C/`text_pattern_ops`), use FTS/`pg_trgm` only when semantics match, and consider `jsonb_path_ops`, `BRIN`, and `UNION ALL` for cross-column `OR`s.
-- `idx-pagination-and-bounds` `[audit]`: Bound list endpoints with `LIMIT`; replace deep `OFFSET` with keyset pagination (tuple predicate on PG, expanded `OR` form on MySQL, with unique tiebreaker and explicit null policy).
-- `idx-hygiene` `[audit]`: Index foreign-key columns used in joins/deletes `[PG/SQLite]`, order composite B-tree keys equality-first/range-last, and verify uniqueness, predicates, collation, opclass, and *production* stats before recommending index removal.
-- `sql-correctness-traps` `[audit]`: Avoid `NOT IN` over nullable subqueries (state null policy when switching to `NOT EXISTS`), use null-safe inequality (`IS DISTINCT FROM` `[PG]`, `NOT (a <=> b)` `[MySQL]`, `IS NOT` `[SQLite]`), use half-open `[start, end)` timestamp ranges instead of `BETWEEN`, respect `LEFT JOIN` and empty-set aggregate nullability, and match cardinality checks to actual return shapes.
+30. **Keep predicates SARGable and escape `LIKE` wildcards** `[audit]`: Keep indexed columns bare in predicates, use expression indexes or range bounds, escape `LIKE` wildcards (`\`, `%`, `_`) instead of unindexed `strpos` (noting `starts_with` `[PG15+]` needs C/`text_pattern_ops`), use FTS/`pg_trgm` only when semantics match, and consider `jsonb_path_ops`, `BRIN`, and `UNION ALL` for cross-column `OR`s.
+31. **Bound list queries and use keyset pagination** `[audit]`: Bound list endpoints with `LIMIT`; replace deep `OFFSET` with keyset pagination (tuple predicate on PG, expanded `OR` form on MySQL, with unique tiebreaker and explicit null policy).
+32. **Index foreign keys and check prod stats before drops** `[audit]`: Index foreign-key columns used in joins/deletes `[PG/SQLite]`, order composite B-tree keys equality-first/range-last, and verify uniqueness, predicates, collation, opclass, and *production* stats before recommending index removal.
+33. **Avoid `NOT IN (NULL)`, `BETWEEN`, and nullability traps** `[audit]`: Avoid `NOT IN` over nullable subqueries (state null policy when switching to `NOT EXISTS`), use null-safe inequality (`IS DISTINCT FROM` `[PG]`, `NOT (a <=> b)` `[MySQL]`, `IS NOT` `[SQLite]`), use half-open `[start, end)` timestamp ranges instead of `BETWEEN`, respect `LEFT JOIN` and empty-set aggregate nullability, and match cardinality checks to actual return shapes.

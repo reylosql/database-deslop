@@ -1,6 +1,6 @@
 # Transactions, Concurrency, TypeScript ORMs & Round-Trip Hygiene
 
-Audit and refactoring guide for Pillars 1, 2, and 3: transaction boundaries, concurrency control, TypeScript/JavaScript ORM and driver investigation leads, primitive-by-tool support, verified single-statement SQL patterns, and Node/serverless pooler hygiene.
+Audit and refactoring guide for transactions, concurrency, TypeScript/JavaScript ORM and driver investigation leads, primitive-by-tool support, verified single-statement SQL patterns, and Node/serverless pooler hygiene (Rules 1–2, 7, 10–18).
 
 ## Contents
 
@@ -12,7 +12,7 @@ Audit and refactoring guide for Pillars 1, 2, and 3: transaction boundaries, con
 
 ## 1. Transactions, Concurrency & Production Safety
 
-### Missing or misused transactions (`tx-missing-boundary`)
+### Missing or misused transactions
 
 Two of the most frequent real-world bugs in TypeScript backends are multi-step mutations executed without a transaction and queries inside a transaction callback that accidentally reference the outer `db`/`pool`/`sql` instead of `tx`:
 
@@ -26,7 +26,7 @@ await db.transaction(async (tx) => {
 
 Check every transaction boundary (Prisma `$transaction`, Drizzle `db.transaction`, Kysely `db.transaction().execute`, Knex `db.transaction` + `.transacting(trx)`, TypeORM `dataSource.transaction`, Sequelize `sequelize.transaction` + `{ transaction: t }`, `postgres.js` `sql.begin`, `pg` `pool.connect()`) to ensure every query inside uses the transactional handle.
 
-### Schema auto-sync in production (`tx-auto-sync-prod`)
+### Schema auto-sync in production
 
 Never enable runtime schema auto-synchronization or destructive schema push against shared or production databases — it can drop columns, rebuild tables under locks, or race across app replicas:
 
@@ -35,7 +35,7 @@ Never enable runtime schema auto-synchronization or destructive schema push agai
 - MikroORM: `orm.schema.updateSchema()` at runtime in production
 - Prisma / Drizzle: `prisma db push` or `drizzle-kit push` against shared/production databases
 
-### Unsafe raw-SQL entry points (`sec-raw-sql-injection`)
+### Unsafe raw-SQL entry points
 
 When dropping to raw SQL, verify every interpolated value uses a bound parameter — never string concatenation or template interpolation in unsafe entry points:
 
@@ -48,7 +48,7 @@ When dropping to raw SQL, verify every interpolated value uses a bound parameter
 - `postgres.js`: `` sql.unsafe(`... ${x}`) `` instead of tagged `` sql`...` `` or parameterized `sql.unsafe(query, params)`
 - `pg` / `mysql2` / `better-sqlite3`: template strings concatenated into `.query(...)` / `.prepare(...)` without `$1` / `?` parameter arrays
 
-### In-stack concurrency toolkit (`conc-lost-update`, `conc-lock-ordering-retries`)
+### In-stack concurrency toolkit
 
 Choose the lightest concurrency mechanism that enforces the invariant:
 

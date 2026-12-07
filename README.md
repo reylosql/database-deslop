@@ -41,58 +41,58 @@ In audit mode, the agent inventories exact engine and ORM versions before judgin
 
 ## Rules
 
-Thirty-three rules across six pillars, ordered by production impact:
+Thirty-three rules, ordered by production impact:
 
-### 1. Integrity, transactions & single source of truth
+### Integrity & transactions
 
-- Wrap multi-write units in one transaction
-- Disable schema auto-sync in production
-- Replace derived columns and redundant state flags
-- Stop copying mutable parent columns
-- Enforce invariants in SQL, not only in app code
-- Guard `CHECK` and `UNIQUE` against `NULL`
+1. Wrap multi-write units in a transaction
+2. Disable schema auto-sync in production
+3. Replace derived columns and redundant flags
+4. Don't copy mutable parent columns
+5. Enforce invariants in SQL, not just TypeScript
+6. Guard `CHECK` and `UNIQUE` against `NULL`
 
-### 2. Security, multi-tenancy & raw SQL
+### Security & multi-tenancy
 
-- Parameterize every raw-SQL entry point
-- Enforce co-tenancy with composite foreign keys
-- Harden Postgres RLS, views and `SECURITY DEFINER` helpers
+7. Parameterize every raw-SQL entry point
+8. Enforce multi-tenancy with composite FKs
+9. Harden Postgres RLS, views, and `SECURITY DEFINER`
 
-### 3. Concurrency, round trips & connections
+### Concurrency, round trips, & connections
 
-- Prevent lost updates on read-modify-write paths
-- Order multi-row locks and retry whole transactions
-- Back find-or-create helpers with unique constraints
-- Eliminate N+1 query loops
-- Split multi-collection Cartesian joins
-- Batch row-by-row write loops
-- Keep external I/O out of database transactions
-- Reuse pools, handle errors and set timeouts
-- Push large-table filtering and aggregation into SQL
+10. Prevent lost updates on read-modify-write
+11. Order multi-row locks and retry whole transactions
+12. Back find-or-create with unique constraints
+13. Eliminate N+1 query loops
+14. Split multi-collection Cartesian joins
+15. Batch row-by-row write loops
+16. Keep external I/O out of transactions
+17. Share pools, handle errors, and set timeouts
+18. Filter, sort, and aggregate in SQL
 
-### 4. Pending migrations, dev parity & zero-downtime DDL
+### Migrations, dev parity, & DDL
 
-- Close ORM DSL blind spots with custom SQL migrations
-- Catch destructive renames, lossy casts and blocking rewrites
-- Build Postgres indexes and constraints without blocking writes
-- Keep migrations immutable, mirror prod in dev and test upgrades
+19. Add missing SQL primitives via custom migrations
+20. Audit pending DDL for renames, casts, and rewrites
+21. Build Postgres indexes and constraints non-blockingly
+22. Keep migrations immutable and mirror prod in dev
 
-### 5. Modeling, primitives & type soundness
+### Modeling, primitives, & types
 
-- Enforce First Normal Form
-- Pick sound polymorphism patterns
-- Declare foreign keys, join uniqueness and monotonic keys
-- Fix broken uniqueness and retention on soft deletes
-- Prefer database primitives over ORM hooks
-- Prevent `BIGINT`, decimal, timestamp and encoding truncation
-- Use sound dialect type and identifier defaults
+23. Enforce First Normal Form
+24. Use sound polymorphism patterns
+25. Declare real FKs, join uniqueness, and monotonic keys
+26. Fix uniqueness and PII retention on soft deletes
+27. Prefer database primitives over ORM hooks
+28. Prevent `BIGINT`, decimal, and timestamp truncation
+29. Use sound dialect types and `snake_case` names
 
-### 6. Query planner, indexing & SQL semantics
+### Indexing & SQL queries
 
-- Keep predicates SARGable and escape `LIKE` wildcards
-- Bound list queries and replace deep `OFFSET` with keysets
-- Index foreign keys and check production stats before drops
-- Avoid `NOT IN (NULL)`, `BETWEEN` and nullability traps
+30. Keep predicates SARGable and escape `LIKE` wildcards
+31. Bound list queries and use keyset pagination
+32. Index foreign keys and check prod stats before drops
+33. Avoid `NOT IN (NULL)`, `BETWEEN`, and nullability traps
 
 ## Supported stacks
 
@@ -110,7 +110,7 @@ Reference guides load on demand so the skill stays lightweight until a task ente
 
 | File | Contents |
 | --- | --- |
-| [`skills/database-deslop/SKILL.md`](skills/database-deslop/SKILL.md) | Audit workflow, noise gate, design mode and all 33 rule IDs |
+| [`skills/database-deslop/SKILL.md`](skills/database-deslop/SKILL.md) | Audit workflow, noise gate, design mode, and all 33 rules |
 | [`skills/database-deslop/references/modeling-and-primitives.md`](skills/database-deslop/references/modeling-and-primitives.md) | Worked SQL patterns for integrity, polymorphism, soft deletes, views, triggers and RLS |
 | [`skills/database-deslop/references/orm-and-round-trips.md`](skills/database-deslop/references/orm-and-round-trips.md) | TypeScript ORM and driver audit checklists, concurrency fixes, single-statement SQL and pooler hygiene |
 | [`skills/database-deslop/references/migrations-and-ddl.md`](skills/database-deslop/references/migrations-and-ddl.md) | Custom SQL migrations, prod-parity dev DBs, non-blocking DDL, backfill ordering and expand-and-contract |

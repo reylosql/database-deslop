@@ -19,7 +19,7 @@ OPENAI_YAML = SKILL_DIR / "agents" / "openai.yaml"
 
 LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
-RULE_ID_RE = re.compile(r"^- `([a-z]+-[a-z0-9-]+)` `\[(audit|design)\]`:", re.MULTILINE)
+RULE_RE = re.compile(r"^(\d+)\.\s+\*\*(.+?)\*\*\s+`\[(audit|design)\]`:", re.MULTILINE)
 
 
 def slugify_heading(text: str) -> str:
@@ -100,15 +100,21 @@ def validate() -> list[str]:
     if word_count > 2000:
         errors.append(f"SKILL.md body is {word_count} words (max 2000)")
 
-    # 3. Rule ID uniqueness in SKILL.md
-    rule_ids = [m.group(1) for m in RULE_ID_RE.finditer(body)]
-    if not rule_ids:
-        errors.append("SKILL.md has no rule IDs matching '- `<id>` `[audit|design]`:'")
-    seen_ids: set[str] = set()
-    for rid in rule_ids:
-        if rid in seen_ids:
-            errors.append(f"Duplicate rule ID in SKILL.md: {rid}")
-        seen_ids.add(rid)
+    # 3. Contiguous numbered rules in SKILL.md (1..33)
+    rules = [(int(m.group(1)), m.group(2)) for m in RULE_RE.finditer(body)]
+    if not rules:
+        errors.append("SKILL.md has no numbered rules matching '<n>. **Title** `[audit|design]`:'")
+    else:
+        nums = [n for n, _ in rules]
+        expected_nums = list(range(1, len(rules) + 1))
+        if nums != expected_nums:
+            errors.append(f"SKILL.md rule numbering is not contiguous 1..{len(rules)}: {nums}")
+        seen_titles: set[str] = set()
+        for _, title in rules:
+            key = title.lower()
+            if key in seen_titles:
+                errors.append(f"Duplicate rule title in SKILL.md: {title}")
+            seen_titles.add(key)
 
     # 4. BFS reference graph & link/anchor validation
     md_files = [SKILL_MD, *sorted(REFS_DIR.glob("*.md"))]
@@ -216,8 +222,8 @@ def main() -> int:
             print(f"  - {err}", file=sys.stderr)
         return 1
     body = SKILL_MD.read_text(encoding="utf-8").split("---\n", 2)[2]
-    rule_count = len(RULE_ID_RE.findall(body))
-    print(f"OK: database-deslop valid ({len(body.split())} words in SKILL.md, {rule_count} unique rule IDs, all references & manifests verified)")
+    rule_count = len(RULE_RE.findall(body))
+    print(f"OK: database-deslop valid ({len(body.split())} words in SKILL.md, {rule_count} numbered rules, all references & manifests verified)")
     return 0
 
 

@@ -1,6 +1,6 @@
 # Dialect Soundness, Indexing, SQL Correctness & Live Diagnostics
 
-Reference guide for driver-boundary type soundness (Pillar 5), query planner & SQL correctness hygiene (Pillar 6), and optional strictly read-only live database diagnostics.
+Reference guide for JS/TS driver-boundary type soundness, query planner & SQL correctness hygiene (Rules 28–33), and optional strictly read-only live database diagnostics.
 
 ## Contents
 

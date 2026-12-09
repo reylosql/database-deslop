@@ -23,14 +23,13 @@ Database Deslop finds concrete database counterexamples in TypeScript applicatio
 
 ## Stack packs (load only what matches the repo)
 
-Run `node <skill-dir>/scripts/inventory.mjs` (or inspect `package.json` and migrations) first, then load **only** the packs that match the repository's actual stack:
+Inspect `package.json`, lockfiles, ORM configs, `docker-compose` / CI images, and migrations first (never read `.env` secrets), then load **only** the packs that match the repository's actual stack:
 
 - **Always for audits & design:** [references/core-patterns.md](references/core-patterns.md)
 - **Database engine:** [references/engine/postgres.md](references/engine/postgres.md) · [references/engine/mysql.md](references/engine/mysql.md) · [references/engine/sqlite.md](references/engine/sqlite.md)
 - **ORM / query layer:** [references/orm/prisma.md](references/orm/prisma.md) · [references/orm/drizzle.md](references/orm/drizzle.md) · [references/orm/kysely-knex.md](references/orm/kysely-knex.md) · [references/orm/typeorm-sequelize-mikro.md](references/orm/typeorm-sequelize-mikro.md) · [references/orm/reylo.md](references/orm/reylo.md)
 - **Driver:** [references/driver/pg-postgresjs.md](references/driver/pg-postgresjs.md) · [references/driver/mysql2.md](references/driver/mysql2.md) · [references/driver/sqlite-drivers.md](references/driver/sqlite-drivers.md)
 - **Runtime & caching:** [references/runtime/runtimes.md](references/runtime/runtimes.md) (serverless, Next.js `'use cache'`, Cloudflare Workers/Hyperdrive, D1/Neon HTTP)
-- **Optional read-only SQL diagnostics** (only when explicitly invited): [inspect/pg-unindexed-fks.sql](inspect/pg-unindexed-fks.sql) · [inspect/pg-prod-stats.sql](inspect/pg-prod-stats.sql) (production only, explicit operator request) · [inspect/mysql-engine-charset.sql](inspect/mysql-engine-charset.sql) · [inspect/sqlite-health.sql](inspect/sqlite-health.sql)
 
 ## Modes
 
@@ -42,14 +41,14 @@ Skip report ceremonies. Before finishing any handler, query, or migration edit, 
 2. **Filter safety:** No `.where()` or `where:` property can silently receive `undefined` at runtime, and dynamic `ORDER BY` / identifiers use an allowlist.
 3. **Transaction integrity:** Every write in a transaction uses the transactional handle, awaits every promise (no `forEach(async)` or swallowed errors), stays DB-only (external HTTP/Stripe calls run after commit with an idempotency key, or via an outbox), and matches the driver's transaction model (`better-sqlite3` sync callbacks; D1/Neon HTTP `batch`).
 4. **Concurrency & upserts:** Read-modify-write paths use atomic conditional SQL, optimistic `WHERE version = $v` checks, or row locks; `ON CONFLICT` targets match a real unique constraint/index (including partial predicates) and handle 0 rows from `DO NOTHING RETURNING`.
-5. **Migration safety:** Run `node <skill-dir>/scripts/migration-lint.mjs` on pending `.sql` migrations; verify legacy rows survive (`NOT NULL` defaults, duplicates, non-blocking Postgres indexes/constraints, `lock_timeout` inside `BEGIN ... COMMIT`).
+5. **Migration safety:** Check pending `.sql` migrations against the engine pack — verify legacy rows survive (`NOT NULL` defaults, duplicates), Postgres indexes/constraints don't block live writes (`CONCURRENTLY`, `NOT VALID`, `lock_timeout` inside `BEGIN ... COMMIT`), and ORM generators didn't turn a column rename into `DROP` + `ADD`.
 6. **Runtime boundaries:** Guard `BIGINT`, `NUMERIC`, `DATE`, and microsecond `timestamptz` cursors across JS and JSON.
-7. **Destructive command guard:** Before running `migrate reset`, `db push`, `--accept-data-loss`, `DROP`, or `TRUNCATE`, check the target host with `node <skill-dir>/scripts/guard-url.mjs` and refuse any non-local host without explicit approval.
+7. **Destructive command guard:** Never run `migrate reset`, `db push`, `--accept-data-loss`, `DROP`, or `TRUNCATE` against a non-local database without explicit operator approval.
 
 ### 2. Audit mode (PR diff or codebase review)
 
 1. **Respect scope and report first.** For a PR/branch diff (`git diff <base>...HEAD`), trace callers and schema files needed to prove or refute a bug, but report only defects attributable to the scope. Never run destructive commands without explicit approval.
-2. **Collect evidence with bundled scripts.** Run `inventory.mjs`, `scan.mjs` (candidates as `file:line` JSON), and `migration-lint.mjs` from `<skill-dir>/scripts/`. If `.deslop.md` or `DATABASE.md` exists in the repo, read it for production engine version, pooler, table sizes, and accepted suppressions before judging.
+2. **Inventory before judging.** Identify exact engine versions, ORM/driver versions, migration tool, and pooler/runtime from repo manifests and configs (never `.env`). If `.deslop.md` or `DATABASE.md` exists in the repo, read it for production engine version, pooler, table sizes, and accepted suppressions.
 3. **Apply the counterexample gate.**
    - Default to **`(confirmed)` findings only**: a violated contract backed by a concrete triggering input or interleaving. Report a `(lead)` only when **one specific missing fact** (e.g., production table size or pooler mode) would flip the verdict, and name that exact fact.
    - Skip already-applied migrations (audit DDL safety on *pending* migrations only), internal library tables (`_prisma_migrations`, Drizzle journals), documented point-in-time snapshots, intentional design choices, and 2–3 constant queries per request.
@@ -64,7 +63,7 @@ Engine · ORM/driver · Migration tool · Runtime/pooler (only facts affecting v
 - `path/to/file:line` (confirmed | lead) — **<Defect title>** (`<slug>`): Triggering input or interleaving → consequence → smallest in-stack fix → verification.
 
 ### Coverage
-- Scanned: <files or diff range, script candidate count>
+- Scanned: <files or diff range>
 - Inspected & cleared: <specific decoys/sites checked>
 - Unknowns that could change verdicts: <none, or exact missing infra fact>
 ```

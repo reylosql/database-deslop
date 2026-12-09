@@ -17,7 +17,7 @@ Verified: 2026-12-09 (live-tested on MySQL 8.4.11).
 - **`REPLACE INTO` destroys children and resets columns *(verified MySQL 8.4.11)*:** `REPLACE INTO` executes `DELETE` + `INSERT`, firing `ON DELETE CASCADE` on child tables and resetting omitted columns to defaults. Use `INSERT ... ON DUPLICATE KEY UPDATE`.
 - **No partial indexes:** To enforce conditional uniqueness (e.g., one active email or one default payment method per user), project the active key through a `STORED` generated column that evaluates to `NULL` when inactive, then add a `UNIQUE KEY` on that generated column.
 - **No `FILTER (WHERE ...)` or `IS DISTINCT FROM`:** Use `COALESCE(SUM(cond), 0)` for filtered counts and `NOT (a <=> b)` for null-safe inequality.
-- **Legacy overrides:** MySQL 8 defaults to `InnoDB`, `utf8mb4`, and strict `sql_mode`, so audit connection configs and `information_schema` ([../../inspect/mysql-engine-charset.sql](../../inspect/mysql-engine-charset.sql)) for explicit `sql_mode=''`, `utf8mb3`, or `MyISAM` tables rather than assuming defaults are wrong.
+- **Legacy overrides:** MySQL 8 defaults to `InnoDB`, `utf8mb4`, and strict `sql_mode`, so audit connection configs and `information_schema` (`tables.engine <> 'InnoDB'`, `columns.character_set_name <> 'utf8mb4'`, and `@@sql_mode`) for explicit `sql_mode=''`, `utf8mb3`, or `MyISAM` overrides rather than assuming defaults are wrong.
 
 ## Concurrency & indexing
 

@@ -6,17 +6,15 @@ on:
   pull_request:
 
 jobs:
-  validate-and-scripts:
+  validate:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - name: Validate skill frontmatter, stack packs, inspect SQL, scripts, and manifests
+      - name: Validate skill frontmatter, stack packs, links, and manifests
         run: node scripts/validate.mjs
-      - name: Run zero-dependency script and runtime boundary tests
-        run: node --test tests/scripts_and_claims.test.mjs
 
   sql-fixtures:
     runs-on: ubuntu-latest

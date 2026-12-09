@@ -19,7 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const ROOT = path.resolve(new URL("..", import.meta.url).pathname);
-const INSPECT_DIR = path.join(ROOT, "skills", "database-deslop", "inspect");
+const PG_PACK_MD = path.join(ROOT, "skills", "database-deslop", "references", "engine", "postgres.md");
 
 function randHex() {
   return crypto.randomBytes(4).toString("hex");
@@ -532,7 +532,7 @@ function testPostgres(url) {
       { expectSqlstate: "42501" }
     );
 
-    // Execute the shipped inspect/pg-unindexed-fks.sql directly!
+    // Extract and execute the unindexed-FK SQL query directly from references/engine/postgres.md
     runPsql(
       url,
       `
@@ -546,7 +546,10 @@ function testPostgres(url) {
       create index c_part_ab_idx on c_part (a, b) where a is not null;
       `
     );
-    const inspectSql = fs.readFileSync(path.join(INSPECT_DIR, "pg-unindexed-fks.sql"), "utf8");
+    const pgDoc = fs.readFileSync(PG_PACK_MD, "utf8");
+    const sqlBlocks = [...pgDoc.matchAll(/```sql\n([\s\S]*?)```/g)].map((m) => m[1]);
+    const inspectSql = sqlBlocks.find((b) => b.includes("from pg_constraint c"));
+    assert.ok(inspectSql, "postgres.md must contain the unindexed-FK SQL diagnostic query");
     const inspectOut = runPsql(url, inspectSql);
     const matchingLines = inspectOut
       .split("\n")
@@ -558,7 +561,7 @@ function testPostgres(url) {
     assert.deepEqual(
       matchingLines,
       [`${schema}.c_inc:f`, `${schema}.c_part:t`],
-      "Shipped inspect/pg-unindexed-fks.sql must clear (b,a), catch INCLUDE, and flag partial"
+      "postgres.md unindexed-FK query must clear (b,a), catch INCLUDE, and flag partial"
     );
 
     console.log(`PASS postgres (${verStr})`);

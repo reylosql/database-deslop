@@ -4,7 +4,7 @@
     "name": "reylosql"
   },
   "metadata": {
-    "description": "Catch database counterexamples in TypeScript apps across Postgres 14-18, MySQL 8+, and SQLite — with stack-routed packs and zero-dependency Node audit scripts.",
+    "description": "Catch database counterexamples in TypeScript apps across Postgres 14-18, MySQL 8+, and SQLite with stack-routed reference packs.",
     "version": "0.2.0"
   },
   "plugins": [

@@ -10,7 +10,7 @@ await db
   .where(tenantId ? eq(invoices.tenantId, tenantId) : undefined);
 ```
 
-It pairs seven database laws with on-demand stack packs and four zero-dependency Node scripts for your repo and migrations.
+It pairs seven database laws with on-demand stack packs: pure Markdown, zero runtime code.
 
 ## Install
 
@@ -61,22 +61,9 @@ Every rule in [`SKILL.md`](skills/database-deslop/SKILL.md) traces back to seven
 
 Cross-engine patterns and failure modes live in [`references/core-patterns.md`](skills/database-deslop/references/core-patterns.md).
 
-## Bundled scripts
-
-Four zero-dependency Node scripts under [`skills/database-deslop/scripts/`](skills/database-deslop/scripts/) handle stack routing, scanning, and safety checks:
-
-| Script | What it does |
-| --- | --- |
-| [`inventory.mjs`](skills/database-deslop/scripts/inventory.mjs) | Inspects manifests and config files (never `.env`) so the agent loads only matching stack packs |
-| [`scan.mjs`](skills/database-deslop/scripts/scan.mjs) | Collects high-signal `file:line` leads across target paths or a `--diff <base>` range |
-| [`migration-lint.mjs`](skills/database-deslop/scripts/migration-lint.mjs) | Lints pending `.sql` migrations for locking DDL, syntax hallucinations, drop-and-add renames, and missing `lock_timeout` or `FORCE RLS` |
-| [`guard-url.mjs`](skills/database-deslop/scripts/guard-url.mjs) | Refuses destructive commands (`migrate reset`, `db push`, `DROP`, `TRUNCATE`) against non-local hosts without printing credentials |
-
-Four optional read-only SQL queries in [`skills/database-deslop/inspect/`](skills/database-deslop/inspect/) check live Postgres, MySQL, and SQLite health.
-
 ## Supported stacks
 
-Stack packs load on demand based on what `inventory.mjs` finds in the repository:
+Stack packs load on demand based on the dependencies and configs in your repository:
 
 | Layer | Supported |
 | --- | --- |
@@ -87,7 +74,7 @@ Stack packs load on demand based on what `inventory.mjs` finds in the repository
 
 ## Repository layout
 
-All skill files, scripts, and tests:
+All skill files, validators, and tests:
 
 | Path | Contents |
 | --- | --- |
@@ -97,10 +84,7 @@ All skill files, scripts, and tests:
 | [`skills/database-deslop/references/orm/`](skills/database-deslop/references/orm/) | [`prisma.md`](skills/database-deslop/references/orm/prisma.md), [`drizzle.md`](skills/database-deslop/references/orm/drizzle.md), [`kysely-knex.md`](skills/database-deslop/references/orm/kysely-knex.md), [`typeorm-sequelize-mikro.md`](skills/database-deslop/references/orm/typeorm-sequelize-mikro.md), [`reylo.md`](skills/database-deslop/references/orm/reylo.md) |
 | [`skills/database-deslop/references/driver/`](skills/database-deslop/references/driver/) | [`pg-postgresjs.md`](skills/database-deslop/references/driver/pg-postgresjs.md), [`mysql2.md`](skills/database-deslop/references/driver/mysql2.md), [`sqlite-drivers.md`](skills/database-deslop/references/driver/sqlite-drivers.md) |
 | [`skills/database-deslop/references/runtime/runtimes.md`](skills/database-deslop/references/runtime/runtimes.md) | Serverless, Workers, Hyperdrive, D1, Neon HTTP, PgBouncer, and Next.js packs |
-| [`skills/database-deslop/scripts/`](skills/database-deslop/scripts/) | [`inventory.mjs`](skills/database-deslop/scripts/inventory.mjs), [`scan.mjs`](skills/database-deslop/scripts/scan.mjs), [`migration-lint.mjs`](skills/database-deslop/scripts/migration-lint.mjs), [`guard-url.mjs`](skills/database-deslop/scripts/guard-url.mjs) |
-| [`skills/database-deslop/inspect/`](skills/database-deslop/inspect/) | [`pg-unindexed-fks.sql`](skills/database-deslop/inspect/pg-unindexed-fks.sql), [`pg-prod-stats.sql`](skills/database-deslop/inspect/pg-prod-stats.sql), [`mysql-engine-charset.sql`](skills/database-deslop/inspect/mysql-engine-charset.sql), [`sqlite-health.sql`](skills/database-deslop/inspect/sqlite-health.sql) |
 | [`scripts/validate.mjs`](scripts/validate.mjs) | Repository validator (links, frontmatter, and copy rules) |
-| [`tests/scripts_and_claims.test.mjs`](tests/scripts_and_claims.test.mjs) | Unit tests for bundled scripts and claim checks |
 | [`tests/sql_fixtures.mjs`](tests/sql_fixtures.mjs) | Live SQL fixture runner for Postgres, MySQL, and SQLite |
 
 ## Verification
@@ -109,7 +93,6 @@ Validation and tests run on zero-dependency Node:
 
 ```sh
 node scripts/validate.mjs
-node --test tests/scripts_and_claims.test.mjs
 node tests/sql_fixtures.mjs
 ```
 

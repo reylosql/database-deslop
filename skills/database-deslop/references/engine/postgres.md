@@ -45,7 +45,38 @@ Verified: 2026-12-09 (live-tested on Postgres 18.7; version-gated notes marked i
 
 ## Indexing & diagnostics
 
-- Postgres does not auto-index foreign-key columns; index FKs used in joins or parent deletes (run [../../inspect/pg-unindexed-fks.sql](../../inspect/pg-unindexed-fks.sql) when invited).
+- Postgres does not auto-index foreign-key columns; index FKs used in joins or parent deletes. When invited to inspect a live Postgres catalog, check unindexed FKs using `indnkeyatts` (so `INCLUDE` columns don't falsely satisfy FK coverage, leading column permutations like `(b, a)` count as covered, and partial indexes are reported separately):
+  ```sql
+  select
+    c.conrelid::regclass::text as table_name,
+    c.conname as constraint_name,
+    array_agg(a.attname order by u.ord) as fk_columns,
+    exists (
+      select 1
+      from pg_index i
+      where i.indrelid = c.conrelid
+        and i.indisvalid
+        and i.indpred is not null
+        and (string_to_array(i.indkey::text, ' ')::int2[])[1:least(i.indnkeyatts, array_length(c.conkey, 1))] @> c.conkey
+    ) as has_partial_index
+  from pg_constraint c
+  join pg_namespace n on n.oid = c.connamespace
+  join lateral unnest(c.conkey) with ordinality as u(attnum, ord) on true
+  join pg_attribute a on a.attrelid = c.conrelid and a.attnum = u.attnum
+  where c.contype = 'f'
+    and n.nspname not in ('pg_catalog', 'information_schema')
+    and not exists (
+      select 1
+      from pg_index i
+      where i.indrelid = c.conrelid
+        and i.indisvalid
+        and i.indpred is null
+        and i.indnkeyatts >= array_length(c.conkey, 1)
+        and (string_to_array(i.indkey::text, ' ')::int2[])[1:array_length(c.conkey, 1)] @> c.conkey
+    )
+  group by c.oid, c.conrelid, c.conname, c.conkey
+  order by table_name, constraint_name;
+  ```
 - Use `GIN (col jsonb_path_ops)` when queries only use `@>` containment; use `UNIQUE NULLS NOT DISTINCT` `[PG15+]` or a partial unique index when at most one `NULL` is allowed; use expression indexes `(lower(email))` for case-insensitive uniqueness.
 - **Query plans:** default to plain `EXPLAIN`. Never run `EXPLAIN ANALYZE` on any write statement or data-modifying CTE. For inspected read-only `SELECT`s: `BEGIN READ ONLY; SET LOCAL statement_timeout = '5s'; EXPLAIN (ANALYZE, BUFFERS) SELECT ...; ROLLBACK;`.
-- **Production stats:** never recommend dropping indexes from dev/staging stats. Only run [../../inspect/pg-prod-stats.sql](../../inspect/pg-prod-stats.sql) when explicitly invited by an operator against production, checking `stats_reset` age and both primary and read replicas.
+- **Production stats:** never recommend dropping indexes from dev/staging stats. Only query `pg_stat_user_indexes` when explicitly invited against production — check `pg_stat_database.stats_reset` age, exclude `indisprimary`/`indisunique`/constraint-backed (`pg_constraint.conindid`) indexes, check `NOT indisvalid` failed concurrent builds, and verify read replicas before dropping any index.

@@ -4,13 +4,13 @@
     "name": "reylosql"
   },
   "metadata": {
-    "description": "Audit and design SQL schemas, migrations, queries, and TypeScript ORM/driver layers across Postgres, MySQL, and SQLite.",
-    "version": "0.1.0"
+    "description": "Catch database counterexamples in TypeScript apps across Postgres 14-18, MySQL 8+, and SQLite — with stack-routed packs and zero-dependency Node audit scripts.",
+    "version": "0.2.0"
   },
   "plugins": [
     {
       "name": "database-deslop",
-      "description": "Audit, refactor, and design SQL schemas, migrations, queries, and TypeScript ORM/driver layers across Postgres, MySQL, and SQLite.",
+      "description": "Write-time pre-flight, diff audit, and schema design for TypeScript + SQL apps across Postgres, MySQL, and SQLite.",
       "source": "./",
       "strict": false,
       "skills": ["./skills/database-deslop"]

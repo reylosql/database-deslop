@@ -1,4 +1,4 @@
 interface:
   display_name: '/database-deslop'
-  short_description: 'Audit and design SQL schemas, migrations, and TypeScript ORM layers'
-  default_prompt: "$database-deslop: Audit this TypeScript codebase's schema, migrations, and queries"
+  short_description: 'Find database counterexamples and unsafe DDL in TypeScript + SQL'
+  default_prompt: "$database-deslop: Audit the schema, pending migrations, and queries in this branch diff"

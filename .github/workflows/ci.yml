@@ -6,18 +6,27 @@ on:
   pull_request:
 
 jobs:
-  validate:
+  validate-and-scripts:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Validate skill frontmatter, references, numbered rules, and manifests
-        run: python3 scripts/validate.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Validate skill frontmatter, stack packs, inspect SQL, scripts, and manifests
+        run: node scripts/validate.mjs
+      - name: Run zero-dependency script and runtime boundary tests
+        run: node --test tests/scripts_and_claims.test.mjs
 
   sql-fixtures:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres-version: ["14", "18"]
     services:
       postgres:
-        image: postgres:18
+        image: postgres:${{ matrix.postgres-version }}
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
           POSTGRES_DB: app
@@ -42,12 +51,15 @@ jobs:
           --health-retries 15
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
       - name: Install database clients
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-client mysql-client
-      - name: Run executable SQL accept/reject fixtures across SQLite, Postgres, and MySQL
+      - name: Run executable SQL accept/reject fixtures across SQLite, Postgres ${{ matrix.postgres-version }}, and MySQL 8.4
         env:
           POSTGRES_URL: postgres://postgres@127.0.0.1:55432/app
           MYSQL_URL: mysql://root@127.0.0.1:53306/app
-        run: python3 tests/sql_fixtures.py --require-all
+        run: node tests/sql_fixtures.mjs --require-all

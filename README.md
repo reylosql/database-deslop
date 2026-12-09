@@ -1,22 +1,32 @@
 # database-deslop
 
-Agent skill for auditing and designing SQL schemas, migrations and TypeScript ORM/driver layers across Postgres 14–18, MySQL 8+ and SQLite.
+An agent skill that catches database bugs in TypeScript and SQL across Postgres 14–18, MySQL 8+, and SQLite. TypeScript compiles bugs like this without a warning:
+
+```ts
+// when tenantId is undefined, Drizzle drops the WHERE clause
+// and deletes every tenant's invoices
+await db
+  .delete(invoices)
+  .where(tenantId ? eq(invoices.tenantId, tenantId) : undefined);
+```
+
+It pairs seven database laws with on-demand stack packs and four zero-dependency Node scripts for your repo and migrations.
 
 ## Install
 
-Install with the `skills` CLI:
+Install with the Skills CLI:
 
 ```sh
 npx skills add reylosql/database-deslop
 ```
 
-Install inside Claude Code as a plugin:
+Inside Claude Code, install from the marketplace:
 
 ```text
 /plugin install database-deslop --marketplace reylosql/database-deslop
 ```
 
-Or copy the skill folder directly with `degit`:
+Or copy the skill directory straight into your repository:
 
 ```sh
 npx degit reylosql/database-deslop/skills/database-deslop .agents/skills/database-deslop
@@ -24,107 +34,87 @@ npx degit reylosql/database-deslop/skills/database-deslop .agents/skills/databas
 
 ## Usage
 
-Ask your agent to review a diff, audit an existing codebase or design new tables:
+Ask your agent to apply the skill while writing queries, auditing a branch, or designing a schema:
 
-```text
-# PR or branch diff review
-Audit the schema, migrations, and queries in this branch diff with database-deslop.
+| Mode | Example prompt |
+| --- | --- |
+| Write-time pre-flight | "Add a refund endpoint with a migration; run `database-deslop` pre-flight before finishing." |
+| PR or branch audit | "Run a `database-deslop` audit on the diff against `main`." |
+| Full codebase audit | "Audit our queries, schema, and migrations with `database-deslop`." |
+| Schema design | "Design the multi-tenant billing tables using `database-deslop`." |
 
-# Full codebase audit
-Audit this codebase's database layer with database-deslop and prioritize confirmed defects.
+Audit reports enforce a counterexample gate. Proven bugs are marked `(confirmed)`, unverified hits stay `(lead)`, and clean code gets no invented nits.
 
-# Schema design
-Design the billing and webhook tables with database-deslop, including accept and reject SQL fixtures.
-```
+Each audit ends with a Coverage ledger listing what ran, what was skipped, and what needs live database access. Add an optional `.deslop.md` at the repo root for deployment context like PgBouncer pooling or read replicas.
 
-In audit mode, the agent inventories exact engine and ORM versions before judging code. It tags findings as `(confirmed)` or `(lead)` and skips `[design]` defaults on existing schemas. It gives the smallest native fix inside your current ORM first. In design mode, it pairs each invariant with accept and reject SQL fixtures.
+## The seven laws
 
-## Rules
+Every rule in [`SKILL.md`](skills/database-deslop/SKILL.md) traces back to seven laws:
 
-Thirty-three rules, ordered by production impact:
+1. **Types are claims. Constraints are facts.**
+2. **A transaction is not a lock.**
+3. **If the callback returned before the query ran, the query wasn't in the transaction.**
+4. **Passing `undefined` is not a filter.**
+5. **Every migration runs against yesterday's rows and yesterday's code.**
+6. **The dev database lies.**
+7. **Three constant queries are fine. Queries proportional to N are a bug.**
 
-### Integrity & transactions
+Cross-engine patterns and failure modes live in [`references/core-patterns.md`](skills/database-deslop/references/core-patterns.md).
 
-1. Wrap multi-write units in a transaction
-2. Disable schema auto-sync in production
-3. Replace derived columns and redundant flags
-4. Don't copy mutable parent columns
-5. Enforce invariants in SQL, not just TypeScript
-6. Guard `CHECK` and `UNIQUE` against `NULL`
+## Bundled scripts
 
-### Security & multi-tenancy
+Four zero-dependency Node scripts under [`skills/database-deslop/scripts/`](skills/database-deslop/scripts/) handle stack routing, scanning, and safety checks:
 
-7. Parameterize every raw-SQL entry point
-8. Enforce multi-tenancy with composite FKs
-9. Harden Postgres RLS, views, and `SECURITY DEFINER`
+| Script | What it does |
+| --- | --- |
+| [`inventory.mjs`](skills/database-deslop/scripts/inventory.mjs) | Inspects manifests and config files (never `.env`) so the agent loads only matching stack packs |
+| [`scan.mjs`](skills/database-deslop/scripts/scan.mjs) | Collects high-signal `file:line` leads across target paths or a `--diff <base>` range |
+| [`migration-lint.mjs`](skills/database-deslop/scripts/migration-lint.mjs) | Lints pending `.sql` migrations for locking DDL, syntax hallucinations, drop-and-add renames, and missing `lock_timeout` or `FORCE RLS` |
+| [`guard-url.mjs`](skills/database-deslop/scripts/guard-url.mjs) | Refuses destructive commands (`migrate reset`, `db push`, `DROP`, `TRUNCATE`) against non-local hosts without printing credentials |
 
-### Concurrency, round trips, & connections
-
-10. Prevent lost updates on read-modify-write
-11. Order multi-row locks and retry whole transactions
-12. Back find-or-create with unique constraints
-13. Eliminate N+1 query loops
-14. Split multi-collection Cartesian joins
-15. Batch row-by-row write loops
-16. Keep external I/O out of transactions
-17. Share pools, handle errors, and set timeouts
-18. Filter, sort, and aggregate in SQL
-
-### Migrations, dev parity, & DDL
-
-19. Add missing SQL primitives via custom migrations
-20. Audit pending DDL for renames, casts, and rewrites
-21. Build Postgres indexes and constraints non-blockingly
-22. Keep migrations immutable and mirror prod in dev
-
-### Modeling, primitives, & types
-
-23. Enforce First Normal Form
-24. Use sound polymorphism patterns
-25. Declare real FKs, join uniqueness, and monotonic keys
-26. Fix uniqueness and PII retention on soft deletes
-27. Prefer database primitives over ORM hooks
-28. Prevent `BIGINT`, decimal, and timestamp truncation
-29. Use sound dialect types and `snake_case` names
-
-### Indexing & SQL queries
-
-30. Keep predicates SARGable and escape `LIKE` wildcards
-31. Bound list queries and use keyset pagination
-32. Index foreign keys and check prod stats before drops
-33. Avoid `NOT IN (NULL)`, `BETWEEN`, and nullability traps
+Four optional read-only SQL queries in [`skills/database-deslop/inspect/`](skills/database-deslop/inspect/) check live Postgres, MySQL, and SQLite health.
 
 ## Supported stacks
 
-Audit checklists cover raw SQL and common TypeScript libraries across Postgres 14–18, MySQL 8+ and SQLite:
+Stack packs load on demand based on what `inventory.mjs` finds in the repository:
 
-| Layer | Covered |
+| Layer | Supported |
 | --- | --- |
 | Databases | Postgres 14–18, MySQL 8+, SQLite |
-| ORMs & query builders | Prisma, Drizzle, Reylo, Kysely, Knex, TypeORM, Sequelize, MikroORM |
-| Drivers & raw SQL | `pg`, `postgres.js`, `mysql2`, `better-sqlite3`, `@libsql/client` |
+| ORMs & query layers | Prisma, Drizzle, Kysely, Knex, TypeORM, Sequelize, MikroORM, Reylo |
+| Drivers | `pg`, `postgres.js`, `mysql2`, `better-sqlite3`, `node:sqlite`, `@libsql/client` |
+| Runtimes & poolers | Node serverless, Cloudflare Workers & Hyperdrive, D1, Neon HTTP, PgBouncer, Next.js caching |
 
 ## Repository layout
 
-Reference guides load on demand so the skill stays lightweight until a task enters that area:
+All skill files, scripts, and tests:
 
-| File | Contents |
+| Path | Contents |
 | --- | --- |
-| [`skills/database-deslop/SKILL.md`](skills/database-deslop/SKILL.md) | Audit workflow, noise gate, design mode, and all 33 rules |
-| [`skills/database-deslop/references/modeling-and-primitives.md`](skills/database-deslop/references/modeling-and-primitives.md) | Worked SQL patterns for integrity, polymorphism, soft deletes, views, triggers and RLS |
-| [`skills/database-deslop/references/orm-and-round-trips.md`](skills/database-deslop/references/orm-and-round-trips.md) | TypeScript ORM and driver audit checklists, concurrency fixes, single-statement SQL and pooler hygiene |
-| [`skills/database-deslop/references/migrations-and-ddl.md`](skills/database-deslop/references/migrations-and-ddl.md) | Custom SQL migrations, prod-parity dev DBs, non-blocking DDL, backfill ordering and expand-and-contract |
-| [`skills/database-deslop/references/dialects-and-indexing.md`](skills/database-deslop/references/dialects-and-indexing.md) | Driver-boundary type traps, SARGability, keyset pagination and read-only diagnostics |
-| [`scripts/validate.py`](scripts/validate.py) | Zero-dependency repository and link validator |
-| [`tests/sql_fixtures.py`](tests/sql_fixtures.py) | Executable accept and reject SQL fixtures for SQLite, Postgres and MySQL |
+| [`skills/database-deslop/SKILL.md`](skills/database-deslop/SKILL.md) | Entrypoint: seven laws, three modes, and stack routing |
+| [`skills/database-deslop/references/core-patterns.md`](skills/database-deslop/references/core-patterns.md) | Cross-engine patterns and failure modes |
+| [`skills/database-deslop/references/engine/`](skills/database-deslop/references/engine/) | [`postgres.md`](skills/database-deslop/references/engine/postgres.md), [`mysql.md`](skills/database-deslop/references/engine/mysql.md), [`sqlite.md`](skills/database-deslop/references/engine/sqlite.md) |
+| [`skills/database-deslop/references/orm/`](skills/database-deslop/references/orm/) | [`prisma.md`](skills/database-deslop/references/orm/prisma.md), [`drizzle.md`](skills/database-deslop/references/orm/drizzle.md), [`kysely-knex.md`](skills/database-deslop/references/orm/kysely-knex.md), [`typeorm-sequelize-mikro.md`](skills/database-deslop/references/orm/typeorm-sequelize-mikro.md), [`reylo.md`](skills/database-deslop/references/orm/reylo.md) |
+| [`skills/database-deslop/references/driver/`](skills/database-deslop/references/driver/) | [`pg-postgresjs.md`](skills/database-deslop/references/driver/pg-postgresjs.md), [`mysql2.md`](skills/database-deslop/references/driver/mysql2.md), [`sqlite-drivers.md`](skills/database-deslop/references/driver/sqlite-drivers.md) |
+| [`skills/database-deslop/references/runtime/runtimes.md`](skills/database-deslop/references/runtime/runtimes.md) | Serverless, Workers, Hyperdrive, D1, Neon HTTP, PgBouncer, and Next.js packs |
+| [`skills/database-deslop/scripts/`](skills/database-deslop/scripts/) | [`inventory.mjs`](skills/database-deslop/scripts/inventory.mjs), [`scan.mjs`](skills/database-deslop/scripts/scan.mjs), [`migration-lint.mjs`](skills/database-deslop/scripts/migration-lint.mjs), [`guard-url.mjs`](skills/database-deslop/scripts/guard-url.mjs) |
+| [`skills/database-deslop/inspect/`](skills/database-deslop/inspect/) | [`pg-unindexed-fks.sql`](skills/database-deslop/inspect/pg-unindexed-fks.sql), [`pg-prod-stats.sql`](skills/database-deslop/inspect/pg-prod-stats.sql), [`mysql-engine-charset.sql`](skills/database-deslop/inspect/mysql-engine-charset.sql), [`sqlite-health.sql`](skills/database-deslop/inspect/sqlite-health.sql) |
+| [`scripts/validate.mjs`](scripts/validate.mjs) | Repository validator (links, frontmatter, and copy rules) |
+| [`tests/scripts_and_claims.test.mjs`](tests/scripts_and_claims.test.mjs) | Unit tests for bundled scripts and claim checks |
+| [`tests/sql_fixtures.mjs`](tests/sql_fixtures.mjs) | Live SQL fixture runner for Postgres, MySQL, and SQLite |
 
-Validation and live SQL fixture tests run on Python 3 stdlib and database CLIs with zero JavaScript dependencies:
+## Verification
+
+Validation and tests run on zero-dependency Node:
 
 ```sh
-python3 scripts/validate.py
-python3 tests/sql_fixtures.py
+node scripts/validate.mjs
+node --test tests/scripts_and_claims.test.mjs
+node tests/sql_fixtures.mjs
 ```
+
+CI runs the SQL fixtures against live Postgres 14 and 18, MySQL 8.4, and SQLite. The ORM, driver, and runtime packs are version-stamped references rather than live ORM integration tests.
 
 ## License
 
-[MIT](LICENSE)
+Maintained by `reylosql`. Released under the MIT License.

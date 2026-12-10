@@ -1,8 +1,54 @@
-# database-deslop
+<p align="center">
+  <img src="assets/logo.png" width="160" alt="database-deslop logo" />
+</p>
 
-Pure-Markdown agent skill for auditing and designing SQL schemas, migrations, and TypeScript database layers. Covers Postgres 14–18, MySQL 8+, and SQLite with zero runtime code.
+<h1 align="center">database-deslop</h1>
+
+<p align="center">
+  An agent skill for auditing and designing SQL schemas, migrations, and TypeScript database layers
+  <br />
+  by <a href="https://github.com/reylosql">@reylosql</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/reylosql/database-deslop/actions/workflows/ci.yml"><img src="https://github.com/reylosql/database-deslop/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status" /></a>
+  <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/github/license/reylosql/database-deslop?style=flat" alt="License: MIT" /></a>
+  <a href="https://github.com/reylosql/database-deslop"><img src="https://img.shields.io/github/stars/reylosql/database-deslop?style=flat" alt="GitHub stars" /></a>
+</p>
+
+<div align="center">
+  <a href="#install">Install</a>
+  <span>&nbsp;&nbsp;•&nbsp;&nbsp;</span>
+  <a href="#rules">33 Rules</a>
+  <span>&nbsp;&nbsp;•&nbsp;&nbsp;</span>
+  <a href="#supported-stacks">Supported stacks</a>
+  <span>&nbsp;&nbsp;•&nbsp;&nbsp;</span>
+  <a href="https://x.com/colinhacks">𝕏</a>
+</div>
+
+<br />
+
+<p align="center">
+  <img src="assets/schema-diff.png" width="800" alt="Unified SQL diff replacing schema slop with database-enforced invariants" />
+</p>
+
+<br />
+
+Coding agents default to application-layer shortcuts instead of real SQL invariants. This skill teaches your agent to enforce them in the database:
+
+- 🏛️ **Real relational modeling** — single source of truth, First Normal Form, sound polymorphism, and native DB primitives
+- 🔒 **Concurrency and multi-tenancy** — transactions, lock ordering, composite tenant FKs, and hardened Postgres RLS
+- 🛡️ **Zero-downtime DDL** — non-blocking Postgres indexes and constraints, plus immutable migrations and prod-parity dev DBs
+- 🎯 **Noise-gated audits** — `(confirmed)` vs `(lead)` findings with the smallest native in-stack fix
+- 📦 **On-demand stack packs** — loads only the checklists for your ORM, driver, and runtime
+- 🧪 **Live-tested SQL** — verified against Postgres 14 and 18, MySQL 8.4, and SQLite
+- 📄 **Pure Markdown** — zero runtime code and zero scripts inside the skill
+
+<br />
 
 ## Install
+
+Install with the Skills CLI:
 
 ```sh
 npx skills add reylosql/database-deslop
@@ -20,6 +66,8 @@ Or copy the skill directory directly with `degit`:
 npx degit reylosql/database-deslop/skills/database-deslop .agents/skills/database-deslop
 ```
 
+<br />
+
 ## Usage
 
 Ask your agent to review a branch diff, audit an existing codebase, or design new tables:
@@ -36,6 +84,8 @@ Design the billing and webhook tables with database-deslop, including accept and
 ```
 
 In audit mode, the agent tags findings as `(confirmed)` or `(lead)` and skips `[design]` defaults on existing schemas. It recommends the smallest native in-stack fix first and ends with a Coverage ledger. In design mode, it pairs each invariant with accept and reject SQL fixtures on a production-parity scratch database.
+
+<br />
 
 ## Rules
 
@@ -92,6 +142,8 @@ Thirty-three rules, ordered by production impact:
 32. Index foreign keys and check prod stats before drops
 33. Avoid `NOT IN (NULL)`, `BETWEEN`, and nullability traps
 
+<br />
+
 ## Supported stacks
 
 Stack-specific checklists load on demand based on the dependencies and configs in your repository:
@@ -102,6 +154,8 @@ Stack-specific checklists load on demand based on the dependencies and configs i
 | ORMs & query layers | Prisma, Drizzle, Reylo, Kysely, Knex, TypeORM, Sequelize, MikroORM |
 | Drivers | `pg`, `postgres.js`, `mysql2`, `better-sqlite3`, `node:sqlite`, `@libsql/client` |
 | Runtimes & poolers | Node serverless, Cloudflare Workers & Hyperdrive, D1, Neon HTTP, PgBouncer, Next.js caching |
+
+<br />
 
 ## Repository layout
 
@@ -120,6 +174,8 @@ Core references and stack packs stay out of context until a task enters that are
 | [`scripts/validate.mjs`](scripts/validate.mjs) | Zero-dependency repository, link, and guardrail validator |
 | [`tests/sql_fixtures.mjs`](tests/sql_fixtures.mjs) | Executable accept and reject SQL fixtures for Postgres, MySQL, and SQLite |
 
+<br />
+
 ## Verification
 
 Validation and live SQL fixture tests run on zero-dependency Node:
@@ -130,6 +186,8 @@ node tests/sql_fixtures.mjs
 ```
 
 CI runs the live SQL fixtures against Postgres 14 and 18, MySQL 8.4, and SQLite.
+
+<br />
 
 ## License
 

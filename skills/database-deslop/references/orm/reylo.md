@@ -43,5 +43,5 @@ Reylo runs through the project's driver (`pg`, `postgres.js`, `mysql2`, `better-
 
 ## 5. Migrations and non-`.sql` escape hatches
 
-- **Migrations are outside Reylo:** Reylo inspects schema; it does not apply migrations. Audit pending `.sql` migrations against the matching engine pack for locking DDL, `NOT VALID` constraints, `CONCURRENTLY`, and legacy-row compatibility.
+- **Migrations are outside Reylo:** Reylo inspects schema; it does not apply migrations. Audit pending `.sql` migrations against [../migrations-and-ddl.md](../migrations-and-ddl.md) for locking DDL, `NOT VALID` constraints, `CONCURRENTLY`, and legacy-row compatibility.
 - **Dynamic SQL fallbacks:** Wherever the codebase drops out of static `.sql` files into direct driver calls (`pool.query(...)`, `sql.unsafe(...)`), audit those sites for string interpolation (`raw-sql-injection`) and missing identifier allowlists.

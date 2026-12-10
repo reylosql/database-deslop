@@ -38,6 +38,6 @@ try {
 ## 4. `execute()` vs `query()`, timezones, and TLS
 
 - **Parameterization:** Both `execute(sql, params)` (binary prepared statements) and `query(sql, params)` (text protocol) safely bind `?` values. Flag string concatenation or un-allowlisted `??` identifiers (`raw-sql-injection`).
-- **Prepared statement cache:** `execute()` caches prepared statements per connection; bound dynamic `IN (?, ?, ...)` shapes or use `maxPreparedStatements` / `query()` for variable-length `IN` lists (or `JSON_TABLE` as in [../engine/mysql.md](../engine/mysql.md)).
+- **Prepared statement cache:** `execute()` caches prepared statements per connection; bound dynamic `IN (?, ?, ...)` shapes or use `maxPreparedStatements` / `query()` for variable-length `IN` lists (or `JSON_TABLE` as in [../orm-and-round-trips.md](../orm-and-round-trips.md#set-based-list-membership--bulk-inserts)).
 - **Timezone alignment:** Without `timezone: "Z"`, `mysql2` interprets `DATETIME` strings using the Node process's local timezone, shifting dates across hosts. Set `timezone: "Z"` and store UTC consistently.
 - **TLS:** Flag `ssl: { rejectUnauthorized: false }` for remote MySQL connections (`tls-disabled`).

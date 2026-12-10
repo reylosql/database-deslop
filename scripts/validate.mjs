@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * Zero-dependency repository validator for reylosql/database-deslop.
- * Checks SKILL.md frontmatter, BFS reachability of every reference pack,
- * internal links and GitHub anchors, Markdown guardrails, and plugin manifests.
+ * Checks SKILL.md frontmatter, contiguous 1..33 numbered rules, BFS reachability of every
+ * reference file and stack pack, internal links and GitHub anchors, Markdown guardrails,
+ * zero executable scripts inside the skill folder, and plugin manifests.
  */
 
 import fs from "node:fs";
@@ -15,6 +16,8 @@ const REFS_DIR = path.join(SKILL_DIR, "references");
 const README_MD = path.join(ROOT, "README.md");
 const CLAUDE_MANIFEST = path.join(ROOT, ".claude-plugin", "marketplace.json");
 const OPENAI_YAML = path.join(SKILL_DIR, "agents", "openai.yaml");
+
+const RULE_RE = /^(\d+)\.\s+\*\*(.+?)\*\*\s+`\[(audit|design)\]`:/gm;
 
 function walkFiles(dir, extFilter) {
   const out = [];
@@ -33,7 +36,7 @@ function slugifyHeading(text) {
     .toLowerCase()
     .replace(/`([^`]+)`/g, "$1")
     .replace(/[^\w\s-]/g, "")
-    .replace(/\s+/g, "-");
+    .replace(/ /g, "-");
 }
 
 function extractAnchors(mdText) {
@@ -117,13 +120,32 @@ function validate() {
     }
   }
 
-  // 2. Ensure skills/database-deslop stays pure Markdown + agent manifest (no bundled executable scripts)
+  // 2. Contiguous numbered rules in SKILL.md (1..33)
+  const body = fmMatch ? skillText.slice(fmMatch[0].length) : skillText;
+  const rules = [...body.matchAll(RULE_RE)].map((m) => ({ num: Number(m[1]), title: m[2] }));
+  if (rules.length === 0) {
+    errors.push("SKILL.md has no numbered rules matching '<n>. **Title** `[audit|design]`:'");
+  } else {
+    const nums = rules.map((r) => r.num);
+    const expected = Array.from({ length: rules.length }, (_, i) => i + 1);
+    if (JSON.stringify(nums) !== JSON.stringify(expected)) {
+      errors.push(`SKILL.md rule numbering is not contiguous 1..${rules.length}: ${nums.join(",")}`);
+    }
+    const seen = new Set();
+    for (const r of rules) {
+      const k = r.title.toLowerCase();
+      if (seen.has(k)) errors.push(`Duplicate rule title in SKILL.md: ${r.title}`);
+      seen.add(k);
+    }
+  }
+
+  // 3. Ensure skills/database-deslop stays pure Markdown + agent manifest (no bundled executable scripts)
   const disallowedScripts = walkFiles(SKILL_DIR).filter((f) => /\.(?:mjs|cjs|js|ts|py|sh)$/.test(f));
   for (const s of disallowedScripts) {
     errors.push(`Unexpected executable script inside skill folder: ${path.relative(ROOT, s)}`);
   }
 
-  // 3. Collect Markdown files & BFS reachability
+  // 4. Collect Markdown files & BFS reachability
   const refFiles = walkFiles(REFS_DIR, ".md");
   const mdFiles = [SKILL_MD, ...refFiles];
   if (fs.existsSync(README_MD)) mdFiles.push(README_MD);
@@ -191,7 +213,7 @@ function validate() {
     }
   }
 
-  // 4. Anti-promotion & Markdown hygiene across all Markdown files
+  // 5. Anti-promotion & Markdown hygiene across all Markdown files
   const promoRe = /\b(?:switch to|try|use|migrate to)\s+reylo\b|reylo\.dev/i;
   for (const p of mdFiles) {
     const text = fs.readFileSync(p, "utf8");
@@ -219,7 +241,7 @@ function validate() {
       if (!inCode && line.trim()) prevWasClose = false;
       if (inCode) continue;
 
-      if (/(?<!`)`[^`]*\\`/.test(line)) {
+      if (/(?<!`)`(?!\\`)[^`\n]*\\`/.test(line)) {
         errors.push(`${rel}:${lineno}: backslash-escaped backtick breaks GFM — use double backticks`);
       }
       if (/\$\\(?:ge|le|neq|times|approx|infty)\b/.test(line)) {
@@ -236,7 +258,7 @@ function validate() {
     }
   }
 
-  // 5. Cross-harness manifests
+  // 6. Cross-harness manifests
   if (!fs.existsSync(CLAUDE_MANIFEST)) {
     errors.push("Missing .claude-plugin/marketplace.json");
   } else {
@@ -266,7 +288,8 @@ function validate() {
   return {
     errors,
     stats: {
-      skillWords: (fmMatch ? skillText.slice(fmMatch[0].length) : skillText).trim().split(/\s+/).length,
+      skillWords: body.trim().split(/\s+/).length,
+      ruleCount: rules.length,
       refCount: refFiles.length,
     },
   };
@@ -279,5 +302,5 @@ if (errors.length > 0) {
   process.exit(1);
 }
 console.log(
-  `OK: database-deslop valid (${stats.skillWords} words in SKILL.md, ${stats.refCount} reference packs, zero scripts inside skill)`
+  `OK: database-deslop valid (${stats.skillWords} words in SKILL.md, ${stats.ruleCount} numbered rules, ${stats.refCount} reference docs, zero scripts inside skill)`
 );

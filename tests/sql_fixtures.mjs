@@ -19,7 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const ROOT = path.resolve(new URL("..", import.meta.url).pathname);
-const PG_PACK_MD = path.join(ROOT, "skills", "database-deslop", "references", "engine", "postgres.md");
+const PG_PACK_MD = path.join(ROOT, "skills", "database-deslop", "references", "dialects-and-indexing.md");
 
 function randHex() {
   return crypto.randomBytes(4).toString("hex");
@@ -548,8 +548,8 @@ function testPostgres(url) {
     );
     const pgDoc = fs.readFileSync(PG_PACK_MD, "utf8");
     const sqlBlocks = [...pgDoc.matchAll(/```sql\n([\s\S]*?)```/g)].map((m) => m[1]);
-    const inspectSql = sqlBlocks.find((b) => b.includes("from pg_constraint c"));
-    assert.ok(inspectSql, "postgres.md must contain the unindexed-FK SQL diagnostic query");
+    const inspectSql = sqlBlocks.find((b) => b.includes("has_partial_index"));
+    assert.ok(inspectSql, "dialects-and-indexing.md must contain the unindexed-FK SQL diagnostic query");
     const inspectOut = runPsql(url, inspectSql);
     const matchingLines = inspectOut
       .split("\n")

@@ -32,7 +32,7 @@ By default, `better-sqlite3` returns SQLite `INTEGER` values as JS `Number`, sil
 ### Built-in defaults (avoid false alarms)
 
 - `better-sqlite3` 13.x already initializes `foreign_keys = 1` and `busy_timeout = 5000` by default. Do **not** flag missing `PRAGMA foreign_keys = ON` or `busy_timeout` unless code explicitly disables them or runs an older version without them.
-- **Still check** `PRAGMA journal_mode = WAL;` for multi-reader web apps and `transaction.immediate(...)` for concurrent write contention (see [../engine/sqlite.md](../engine/sqlite.md)).
+- **Still check** `PRAGMA journal_mode = WAL;` for multi-reader web apps and `transaction.immediate(...)` for concurrent write contention (see [../orm-and-round-trips.md](../orm-and-round-trips.md#in-stack-concurrency-toolkit)).
 
 ## 2. `node:sqlite` (`DatabaseSync`)
 

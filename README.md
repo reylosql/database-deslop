@@ -89,58 +89,55 @@ In audit mode, the agent tags findings as `(confirmed)` or `(lead)` and skips `[
 
 ## Rules
 
-Thirty-three rules, ordered by production impact:
+Thirty-three rules across five areas, starting with the schema:
 
-### Integrity & transactions
+### Schema & modeling
 
-1. Wrap multi-write units in a transaction
-2. Disable schema auto-sync in production
-3. Replace derived columns and redundant flags
-4. Don't copy mutable parent columns
-5. Enforce invariants in SQL, not just TypeScript
-6. Guard `CHECK` and `UNIQUE` against `NULL`
+1. Enforce invariants in SQL, not just TypeScript
+2. Replace derived columns and redundant flags
+3. Don't copy mutable parent columns
+4. Guard `CHECK` and `UNIQUE` against `NULL`
+5. Enforce First Normal Form
+6. Use sound polymorphism patterns
+7. Declare real FKs, join uniqueness, and monotonic keys
+8. Fix uniqueness and PII retention on soft deletes
+9. Prefer database primitives over ORM hooks
+10. Use sound dialect types and `snake_case` names
+11. Prevent `BIGINT`, decimal, and timestamp truncation
+
+### Migrations & DDL
+
+12. Add missing SQL primitives via custom migrations
+13. Build Postgres indexes and constraints non-blockingly
+14. Audit pending DDL for renames, casts, and rewrites
+15. Keep migrations immutable and mirror prod in dev
+16. Disable schema auto-sync in production
+
+### Queries & indexing
+
+17. Avoid `NOT IN (NULL)`, `BETWEEN`, and nullability traps
+18. Keep predicates SARGable and escape `LIKE` wildcards
+19. Bound list queries and use keyset pagination
+20. Index foreign keys and check prod stats before drops
+21. Eliminate N+1 query loops
+22. Split multi-collection Cartesian joins
+23. Batch row-by-row write loops
+24. Filter, sort, and aggregate in SQL
+
+### Transactions & concurrency
+
+25. Wrap multi-write units in a transaction
+26. Prevent lost updates on read-modify-write
+27. Back find-or-create with unique constraints
+28. Order multi-row locks and retry whole transactions
+29. Keep external I/O out of transactions
+30. Share pools, handle errors, and set timeouts
 
 ### Security & multi-tenancy
 
-7. Parameterize every raw-SQL entry point
-8. Enforce multi-tenancy with composite FKs
-9. Harden Postgres RLS, views, and `SECURITY DEFINER`
-
-### Concurrency, round trips, & connections
-
-10. Prevent lost updates on read-modify-write
-11. Order multi-row locks and retry whole transactions
-12. Back find-or-create with unique constraints
-13. Eliminate N+1 query loops
-14. Split multi-collection Cartesian joins
-15. Batch row-by-row write loops
-16. Keep external I/O out of transactions
-17. Share pools, handle errors, and set timeouts
-18. Filter, sort, and aggregate in SQL
-
-### Migrations, dev parity, & DDL
-
-19. Add missing SQL primitives via custom migrations
-20. Audit pending DDL for renames, casts, and rewrites
-21. Build Postgres indexes and constraints non-blockingly
-22. Keep migrations immutable and mirror prod in dev
-
-### Modeling, primitives, & types
-
-23. Enforce First Normal Form
-24. Use sound polymorphism patterns
-25. Declare real FKs, join uniqueness, and monotonic keys
-26. Fix uniqueness and PII retention on soft deletes
-27. Prefer database primitives over ORM hooks
-28. Prevent `BIGINT`, decimal, and timestamp truncation
-29. Use sound dialect types and `snake_case` names
-
-### Indexing & SQL queries
-
-30. Keep predicates SARGable and escape `LIKE` wildcards
-31. Bound list queries and use keyset pagination
-32. Index foreign keys and check prod stats before drops
-33. Avoid `NOT IN (NULL)`, `BETWEEN`, and nullability traps
+31. Parameterize every raw-SQL entry point
+32. Enforce multi-tenancy with composite FKs
+33. Harden Postgres RLS, views, and `SECURITY DEFINER`
 
 <br />
 

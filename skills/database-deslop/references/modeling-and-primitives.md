@@ -1,6 +1,6 @@
 # Schema Modeling, Multi-Tenancy & Database Primitives
 
-Worked Bad → Good SQL patterns for schema integrity, multi-tenancy, polymorphism, soft deletes, and database primitives (Rules 3–6, 8–9, 23–27) across Postgres (14–18), MySQL (8.0.16+ / 8.4), and SQLite (3.37+ / 3.38+). Version-gated syntax is tagged inline.
+Worked Bad → Good SQL patterns for schema integrity, multi-tenancy, polymorphism, soft deletes, and database primitives (Rules 1–10, 32–33) across Postgres (14–18), MySQL (8.0.16+ / 8.4), and SQLite (3.37+ / 3.38+). Version-gated syntax is tagged inline.
 
 ## Contents
 

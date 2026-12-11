@@ -1,6 +1,6 @@
 # Transactions, Concurrency, TypeScript ORMs & Round-Trip Hygiene
 
-Audit and refactoring guide for transactions, concurrency, TypeScript/JavaScript ORM and driver investigation leads, primitive-by-tool support, verified single-statement SQL patterns, and Node/serverless pooler hygiene (Rules 1–2, 7, 10–18).
+Audit and refactoring guide for transactions, concurrency, TypeScript/JavaScript ORM and driver investigation leads, primitive-by-tool support, verified single-statement SQL patterns, and Node/serverless pooler hygiene (Rules 21–31).
 
 ## Contents
 

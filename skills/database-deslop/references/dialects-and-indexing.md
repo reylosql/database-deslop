@@ -1,6 +1,6 @@
 # Dialect Soundness, Indexing, SQL Correctness & Live Diagnostics
 
-Reference guide for JS/TS driver-boundary type soundness, query planner & SQL correctness hygiene (Rules 28–33), and optional strictly read-only live database diagnostics.
+Reference guide for JS/TS driver-boundary type soundness, query planner & SQL correctness hygiene (Rules 11, 17–20), and optional strictly read-only live database diagnostics.
 
 ## Contents
 

@@ -1,6 +1,6 @@
 # Pending Migrations, Dev/CI Parity & Zero-Downtime DDL
 
-Tool-agnostic migration, dev/test database fidelity, and DDL safety rules (Rules 19–22) across Postgres (14–18), MySQL (8.0 / 8.4), and SQLite (3.37+). **Audit DDL locking and safety on pending migrations only** — already-applied historical migrations are immutable, so judge modeling defects on the resulting schema rather than flagging past DDL.
+Tool-agnostic migration, dev/test database fidelity, and DDL safety rules (Rules 12–16) across Postgres (14–18), MySQL (8.0 / 8.4), and SQLite (3.37+). **Audit DDL locking and safety on pending migrations only** — already-applied historical migrations are immutable, so judge modeling defects on the resulting schema rather than flagging past DDL.
 
 ## Contents
 

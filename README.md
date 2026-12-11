@@ -29,7 +29,7 @@
 <br />
 
 <p align="center">
-  <img src="assets/schema-diff.png" width="800" alt="Unified SQL diff replacing schema slop with database-enforced invariants" />
+  <img src="assets/schema-diff.png" width="900" alt="Unified SQL diff replacing schema slop with database-enforced invariants" />
 </p>
 
 <br />

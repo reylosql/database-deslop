@@ -72,8 +72,8 @@ Load **only** the dedicated stack pack(s) matching the repository's dependencies
 
 | Layer | Dedicated Stack Packs |
 | --- | --- |
-| **ORMs & query layers** | [orm/prisma.md](orm/prisma.md) · [orm/drizzle.md](orm/drizzle.md) · [orm/kysely-knex.md](orm/kysely-knex.md) · [orm/typeorm-sequelize-mikro.md](orm/typeorm-sequelize-mikro.md) · [orm/reylo.md](orm/reylo.md) |
-| **Drivers** | [driver/pg-postgresjs.md](driver/pg-postgresjs.md) · [driver/mysql2.md](driver/mysql2.md) · [driver/sqlite-drivers.md](driver/sqlite-drivers.md) |
+| **ORMs & query layers** | [orm/prisma.md](orm/prisma.md) · [orm/drizzle.md](orm/drizzle.md) · [orm/kysely.md](orm/kysely.md) · [orm/knex.md](orm/knex.md) · [orm/typeorm.md](orm/typeorm.md) · [orm/sequelize.md](orm/sequelize.md) · [orm/mikro-orm.md](orm/mikro-orm.md) · [orm/reylo.md](orm/reylo.md) |
+| **Drivers** | [driver/pg.md](driver/pg.md) · [driver/postgres-js.md](driver/postgres-js.md) · [driver/mysql2.md](driver/mysql2.md) · [driver/better-sqlite3.md](driver/better-sqlite3.md) · [driver/node-sqlite.md](driver/node-sqlite.md) · [driver/libsql.md](driver/libsql.md) |
 | **Runtimes & caching** | [runtime/runtimes.md](runtime/runtimes.md) (Cloudflare Workers/Hyperdrive, PgBouncer, D1/Neon HTTP, Next.js `'use cache'`, serverless) |
 
 ## 3. Primitive-by-Stack Support Matrix

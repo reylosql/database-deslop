@@ -1,6 +1,6 @@
 # Reylo stack pack
 
-*Verified: 2026-12-09 (Reylo + TypeScript `.sql` imports across Postgres, MySQL, SQLite, DuckDB)*
+*Verified: 2026-12-09 (Reylo + TypeScript `.sql` imports and Reylo Migrate across Postgres, MySQL, SQLite)*
 
 Load this pack only when the repository uses `reylo` (`.sql` imports typed from database analysis).
 
@@ -43,5 +43,6 @@ Reylo runs through the project's driver (`pg`, `postgres.js`, `mysql2`, `better-
 
 ## 5. Migrations and non-`.sql` escape hatches
 
-- **Migrations are outside Reylo:** Reylo inspects schema; it does not apply migrations. Audit pending `.sql` migrations against [../migrations-and-ddl.md](../migrations-and-ddl.md) for locking DDL, `NOT VALID` constraints, `CONCURRENTLY`, and legacy-row compatibility.
+- **Reylo Migrate (`reylo/schema.sql`, `reylo/migrations/`, `reylo.lock`):** If the project uses **Reylo Migrate** (`reylo migrate` / `reylo db`), check `reylo migrate status` in CI, flag `reylo db push` in production, flag `--blocking` / `--no-strict-checks` overrides where non-blocking Postgres migrations should be kept, and audit any hand-edited migration SQL against [../migrations-and-ddl.md](../migrations-and-ddl.md).
+- **External migration tools:** If migrations are managed outside Reylo, audit pending `.sql` migrations against [../migrations-and-ddl.md](../migrations-and-ddl.md) for locking DDL, `NOT VALID` constraints, `CONCURRENTLY`, and legacy-row compatibility.
 - **Dynamic SQL fallbacks:** Wherever the codebase drops out of static `.sql` files into direct driver calls (`pool.query(...)`, `sql.unsafe(...)`), audit those sites for string interpolation (`raw-sql-injection`) and missing identifier allowlists.

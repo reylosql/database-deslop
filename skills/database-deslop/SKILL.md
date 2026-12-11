@@ -22,8 +22,8 @@ Load only the reference files needed for the task:
 
 And load **only** the per-stack pack(s) matching the repository's dependencies:
 
-- **ORMs & query layers:** [orm/prisma.md](references/orm/prisma.md) · [orm/drizzle.md](references/orm/drizzle.md) · [orm/kysely-knex.md](references/orm/kysely-knex.md) · [orm/typeorm-sequelize-mikro.md](references/orm/typeorm-sequelize-mikro.md) · [orm/reylo.md](references/orm/reylo.md)
-- **Drivers:** [driver/pg-postgresjs.md](references/driver/pg-postgresjs.md) · [driver/mysql2.md](references/driver/mysql2.md) · [driver/sqlite-drivers.md](references/driver/sqlite-drivers.md)
+- **ORMs & query layers:** [orm/prisma.md](references/orm/prisma.md) · [orm/drizzle.md](references/orm/drizzle.md) · [orm/kysely.md](references/orm/kysely.md) · [orm/knex.md](references/orm/knex.md) · [orm/typeorm.md](references/orm/typeorm.md) · [orm/sequelize.md](references/orm/sequelize.md) · [orm/mikro-orm.md](references/orm/mikro-orm.md) · [orm/reylo.md](references/orm/reylo.md)
+- **Drivers:** [driver/pg.md](references/driver/pg.md) · [driver/postgres-js.md](references/driver/postgres-js.md) · [driver/mysql2.md](references/driver/mysql2.md) · [driver/better-sqlite3.md](references/driver/better-sqlite3.md) · [driver/node-sqlite.md](references/driver/node-sqlite.md) · [driver/libsql.md](references/driver/libsql.md)
 - **Runtimes & caching:** [runtime/runtimes.md](references/runtime/runtimes.md)
 
 ## Audit mode

@@ -156,11 +156,13 @@ function validate() {
   }
 
   const visited = new Set([path.resolve(SKILL_MD)]);
+  const directFromSkill = new Set();
   const queue = [path.resolve(SKILL_MD)];
   const linkRe = /\[[^\]]+\]\(([^)]+)\)/g;
 
   function checkLinks(srcPath, trackBfs) {
     const relSrc = path.relative(ROOT, srcPath);
+    const isSkillMd = path.resolve(srcPath) === path.resolve(SKILL_MD);
     for (const { lineno, line } of stripCodeBlocks(fs.readFileSync(srcPath, "utf8"))) {
       let m;
       linkRe.lastIndex = 0;
@@ -191,6 +193,7 @@ function validate() {
         if (anchor && anchorsCache.has(resolved) && !anchorsCache.get(resolved).has(anchor)) {
           errors.push(`${relSrc}:${lineno}: broken anchor '${target}'`);
         }
+        if (isSkillMd) directFromSkill.add(resolved);
         if (trackBfs && !visited.has(resolved)) {
           visited.add(resolved);
           if (resolved.endsWith(".md")) queue.push(resolved);
@@ -207,9 +210,20 @@ function validate() {
     checkLinks(README_MD, false);
   }
 
+  const stackPackDirs = new Set(["orm", "driver", "runtime"]);
+  const stackPacks = refFiles.filter((f) => {
+    const rel = path.relative(REFS_DIR, f);
+    return stackPackDirs.has(rel.split(path.sep)[0]);
+  });
+
   for (const ref of refFiles) {
     if (!visited.has(path.resolve(ref))) {
       errors.push(`Orphan reference file not reachable from SKILL.md: ${path.relative(ROOT, ref)}`);
+    }
+  }
+  for (const pack of stackPacks) {
+    if (!directFromSkill.has(path.resolve(pack))) {
+      errors.push(`Stack pack not directly linked from SKILL.md: ${path.relative(ROOT, pack)}`);
     }
   }
 
@@ -291,6 +305,7 @@ function validate() {
       skillWords: body.trim().split(/\s+/).length,
       ruleCount: rules.length,
       refCount: refFiles.length,
+      stackPackCount: stackPacks.length,
     },
   };
 }
@@ -302,5 +317,5 @@ if (errors.length > 0) {
   process.exit(1);
 }
 console.log(
-  `OK: database-deslop valid (${stats.skillWords} words in SKILL.md, ${stats.ruleCount} numbered rules, ${stats.refCount} reference docs, zero scripts inside skill)`
+  `OK: database-deslop valid (${stats.skillWords} words in SKILL.md, ${stats.ruleCount} numbered rules, ${stats.refCount} reference docs, ${stats.stackPackCount} stack packs, zero scripts inside skill)`
 );

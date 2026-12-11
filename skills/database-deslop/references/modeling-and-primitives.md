@@ -31,6 +31,9 @@ alter table invoices
 ```
 
 - **ORM query extensions and middleware** (Prisma `$extends`, Sequelize hooks, TypeORM subscribers) hold only on the client that installs them, and only for the operations they intercept. A second `PrismaClient` in another app, `createMany`, nested writes, and raw SQL skip them. Move the invariant into a unique index, `CHECK`, or FK.
+- **An unconstrained value that gates a guard fails open.** Code like `if (project.kind !== "contract") return allowed` exempts every unexpected value; pair the `CHECK` with a branch whose unknown case is the restrictive one.
+- **Security booleans default to the restrictive value** on a new table (`verified DEFAULT false`, `is_admin DEFAULT false`): a permissive default turns a forgetful writer into a bypass.
+- **Validate on write what a set-based job casts.** A user-writable time zone that a cron evaluates with `AT TIME ZONE` for every row aborts the whole job on one bad value; reject it on write with a `BEFORE` trigger that performs the cast.
 - **When the DSL cannot express it**, write it in a custom SQL migration (Rule 12, [migrations-and-ddl.md](migrations-and-ddl.md#1-closing-orm-dsl-blind-spots-12)).
 
 - **Find:** `$type<`, `text({ enum`, `@IsIn(`, `z.enum(` next to a plain `text` column, Prisma `$extends({ query:`, ORM `beforeCreate`/`beforeUpdate` hooks that validate, and FK-less `relations(...)`.
@@ -98,7 +101,7 @@ create table invoice_lines (
 );
 ```
 
-- **Find:** Columns named `total_*`, `*_count`, `full_*`, `is_*` beside a matching `*_at`, and parent columns (`email`, `name`) repeated on child tables.
+- **Find:** Columns named `total_*`, `*_count`, `full_*`, `is_*` beside a matching `*_at`; parent columns (`email`, `name`) repeated on child tables; a child carrying an FK plus a column derivable through it (`project_id` beside `sow_version_id`); a parent boolean mirroring a child row's existence (`users.two_factor_enabled` beside a `two_factors` row).
 - **Clear:** A named snapshot, an append-only billing record, and a trigger-maintained read model are intentional. Audit a read model for the defects that matter instead: a trigger that swallows errors (`EXCEPTION WHEN OTHERS`) drifts silently, and a mirror no query reads is pure write amplification.
 
 ## 3. `NULL` and collation traps in `CHECK` and `UNIQUE` (#3)
@@ -135,6 +138,8 @@ create unique index users_email_lower_uidx on users (lower(email));
 ```
 
 On MySQL, declare `COLLATE utf8mb4_0900_as_cs` or `utf8mb4_bin` on case-sensitive tokens and slugs.
+
+Arrays hide `NULL`s too. `NOT NULL` on a `TEXT[]` column allows `ARRAY['a', NULL]`, and `array_to_string` drops `NULL` elements, so a `CHECK` over the joined string passes them. Use `CHECK (array_position(times, NULL) IS NULL)`; uniqueness inside an array needs an `IMMUTABLE` helper function, since a `CHECK` cannot hold a subquery.
 
 - **Find:** Nullable columns inside `CHECK` or `UNIQUE`, and `UNIQUE` on `email`, `slug`, `username`, or token columns.
 - **Clear:** A nullable column whose `NULL` legitimately means "not applicable" with no uniqueness claim. An email already stored lowercased by a `CHECK (email = lower(email))`.
@@ -397,6 +402,6 @@ For new Postgres schema:
 | `timestamp` for instants | `timestamptz` | A zoneless column mixes zones when the session `TimeZone` is not UTC |
 | Quoted `"Users"` / `"userId"` | lowercase `snake_case` | Mixed-case identifiers must be quoted forever |
 
-A zoneless `timestamp` plus an IANA zone column is correct for future civil times (a meeting at 09:00 Berlin time). MySQL uses UTC `DATETIME(6)`, and SQLite uses `STRICT` tables with ISO-8601 UTC text or unit-named epochs ([dialect/mysql.md](dialect/mysql.md), [dialect/sqlite.md](dialect/sqlite.md)).
+A zoneless `timestamp` plus an IANA zone column is correct for future civil times (a meeting at 09:00 Berlin time). For wall-clock schedules (a reminder every day at 20:00 local), store a validated zone and compute each instant with `(day + time) at time zone tz`; a DST gap maps two local times to one instant, so dedupe computed instants. MySQL uses UTC `DATETIME(6)`, and SQLite uses `STRICT` tables with ISO-8601 UTC text or unit-named epochs ([dialect/mysql.md](dialect/mysql.md), [dialect/sqlite.md](dialect/sqlite.md)).
 
 - **Clear:** Prisma and TypeORM default to quoted camelCase identifiers and `timestamp(3)`. On existing schema these are not defects; zoneless timestamps matter only where SQL-side `now()` runs under a non-UTC session or the driver and ORM parse them differently (Rule 7).

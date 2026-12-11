@@ -43,10 +43,13 @@ Whether a pending migration is atomic, and whether it can run `CREATE INDEX CONC
 | **MikroORM** | One transaction per migration | `isTransactional(): boolean { return false; }` |
 | **Reylo Migrate** | One transaction per file with its history row; a lock wait is capped at 500 ms and the migration reruns | Generated automatically: indexes build `concurrently` and constraints split into `not valid` + `validate` files; `--blocking` overrides |
 | **dbmate / Goose** | One transaction per file | `-- migrate:no-transaction`, `-- +goose NO TRANSACTION` |
+| **A custom runner** (`migrate.mjs` and the like) | Read the script: per file or per batch, and whether a `catch` maps "already exists" errors (`42P07`, `42710`) to "applied", which silently skips the rest of the file | Whatever the script does |
+
+Confirm the runner before applying a row: many repos keep `drizzle-kit` or `prisma` for generating migrations and apply them with their own script.
 
 ## 3. Reviewing pending DDL (#13)
 
-Decide which migrations are pending first. With database access, compare the migration table (`_prisma_migrations`, `__drizzle_migrations`, `kysely_migration`, the Reylo lock) with the files. Without it, files the diff adds are pending, and everything on a branch that deploys on merge is applied. State the method.
+Decide which migrations are pending first. With database access, compare the migration table (`_prisma_migrations`, `__drizzle_migrations`, `kysely_migration`, `supabase_migrations.schema_migrations`) with the files. Migrations applied by hand before merge (a SQL editor, an MCP apply) may be recorded under another version or not at all, and future-dated filenames reorder every later migration. Without it, files the diff adds are pending, and everything on a branch that deploys on merge is applied. State the method.
 
 Then read the raw SQL of every pending migration:
 
@@ -70,6 +73,8 @@ end $$;
 ```
 
 - **Same-transaction enum values.** Using a value added by `ALTER TYPE ... ADD VALUE` in the same transaction fails with `55P04`; commit enum additions in their own migration.
+- **Backfills that restate an app rule.** Diff a backfill's `WHERE` against the code predicate it mirrors (the same status set, the same "executed" test). A drifted backfill writes wrong state once and for good.
+- **New derived rows with no backfill.** A migration that introduces a registry or projection for a state (a filed record, a ledger entry, a denormalized flag) must backfill rows already in that state, or the PR must give them a path to it. Event handlers are not the only writers that matter.
 - **Dependent views and partitioning.** Retyping a column a view reads fails unless the migration drops and recreates the view. Postgres cannot partition an existing table in place; plan a copy and cutover rather than accepting a generated `DROP TABLE` + `CREATE TABLE`.
 
 - **Clear:** State an applied migration left behind is still auditable as a lead: an `INVALID` index from a failed concurrent build (`select indexrelid::regclass from pg_index where not indisvalid`) or a `NOT VALID` constraint never validated (`select conname from pg_constraint where not convalidated`).
@@ -149,7 +154,8 @@ alter table users alter column updated_at type timestamptz;
 commit;
 ```
 
-- **Find:** In pending migrations: `create index` without `concurrently` on an existing table, `add constraint` without `not valid`, `alter column ... type`, `set not null`, and backfill `update`s in the same file as DDL.
+- **Find:** In pending migrations on existing tables with more than trivial rows: `create index` without `concurrently`, `add constraint` without `not valid`, `alter column ... type`, `set not null`, four or more tables locked in one transaction with no `lock_timeout`, and backfill `update`s in the same file as DDL.
+- **Clear:** Lookup and config tables (tenants × a constant) are small. An `UPDATE` that repairs rows for a `CHECK` added in the same file is required ordering.
 
 ## 5. Expand-and-contract rollouts (#14)
 
@@ -164,6 +170,8 @@ Old application releases keep serving while migrations deploy. Never drop a colu
   6. **Switch reads and retire old writers.**
   7. **Contract:** drop the old column in a later deploy once no running code references it.
 - **Evolving a live JSON Schema or enum `CHECK`:** widen the `CHECK` first (accept v1 and v2), deploy readers that accept both, switch writers to v2 and backfill v1 rows, then tighten the `CHECK` to v2 in a later migration.
+
+A backfill run at container start (`migrate && start`) is a snapshot: the old release keeps writing until cutover, so a backfill keyed on state the old code still changes needs a re-run after cutover or a guard in the new code.
 
 - **Find:** A pending `DROP COLUMN`, `RENAME COLUMN`, or narrowing `ALTER ... TYPE` whose column the current release still reads.
 

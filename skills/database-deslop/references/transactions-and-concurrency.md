@@ -70,7 +70,18 @@ if (count === 0) throw new ConflictError("booking already changed");
 
 Postgres defaults to `READ COMMITTED`, so a plain read followed by a write never sees a concurrent change.
 
-- **Find:** A read of `status`, `balance`, `count`, or `version` followed by a write of the same row with no `WHERE` precondition, version, or lock.
+**One-time credentials are state transitions too.** A reset or invite token, a backup code, or a TOTP time step must be consumed in the write that accepts it, or two concurrent requests both succeed:
+
+```sql
+update password_reset_tokens
+set used_at = now()
+where token_hash = $1
+  and used_at is null
+  and expires_at > now()
+returning user_id;
+```
+
+- **Find:** A read of `status`, `balance`, `count`, or `version` followed by a write of the same row with no `WHERE` precondition, version, or lock; a token `findFirst` followed by a `delete` or `update` by id; an OTP check with no stored last-used step; a password hash read and verified outside the transaction, then overwritten by id inside it.
 - **Clear:** A write whose `WHERE` already carries the precondition, and single-writer paths (a cron guarded by a lock).
 
 ## 3. Checks inside the writing transaction (#25)
@@ -87,8 +98,8 @@ await db.transaction(async (tx) => {
 
 A tripwire that forbids the outer handle inside transactions tends to push checks **above** the transaction. Give check helpers an executor parameter instead.
 
-- **Find:** `assert*`, `check*`, `can*`, `ensure*` helpers called before `transaction(`, or inside it but on the global client.
-- **Clear:** A check backed by a constraint the write itself would violate (an FK to a deleted parent fails anyway).
+- **Find:** Guard helpers (`assert*`, `check*`, `can*`, `ensure*`, `*Allowed`, `*Blocked`, `*Reason`) whose result decides a write, called before `transaction(` or on the global client inside it. Auth-library hooks (`databaseHooks.session.create.before`, an Auth.js `signIn` callback) that check a flag an admin path changes under a lock, and session revocation that runs on lock but not on unlock.
+- **Clear:** A check backed by a constraint the write itself would violate (an FK to a deleted parent fails anyway). A guard whose inputs only ever move from refused to allowed (forward-only statuses, an exception never revoked) has no harmful window; verify every writer of those inputs and name them.
 
 ## 4. Set invariants and quotas (#26)
 
@@ -119,6 +130,7 @@ Every `findOrCreate`, `connectOrCreate`, `upsert`, and check-then-insert dedupe 
 - **Handle empty results.** `ON CONFLICT DO NOTHING RETURNING` returns zero rows on conflict; re-select or use `DO UPDATE`.
 - **Catch unique violations outside the transaction**, or use `ON CONFLICT` or a `SAVEPOINT`: on Postgres, a caught `23505` inside a live transaction still aborts it.
 - **Never `INSERT OR REPLACE` (SQLite) or `REPLACE INTO` (MySQL) on parent tables with cascading children**: they delete and reinsert, firing `ON DELETE CASCADE`.
+- **Joining `RETURNING` rows back to their source** on a key the source does not hold uniquely multiplies them, so a deduped claim is processed twice. Make the source `distinct` on the conflict key.
 
 ```sql
 -- Postgres: one round trip; returns only newly inserted rows
@@ -201,7 +213,7 @@ Zero rows updated means the lease was lost: do not write, and treat the side eff
 
 Deleting or marking a job done **before** its work succeeds loses it on failure. Mark it after, or move it to a retry state.
 
-- **Find:** `select … where status = 'pending'` followed by a separate update; `update jobs set status = … where id = $1` with no claim predicate; lease TTLs shorter than the handler's worst case; crons with no overlap guard that both scan the same rows.
+- **Find:** A dedupe or claim row inserted before the send with no lease or reclaim, which makes delivery at most once (a run killed by the platform's duration limit loses its claimed slots); `select … where status = 'pending'` followed by a separate update; `update jobs set status = … where id = $1` with no claim predicate; lease TTLs shorter than the handler's worst case; crons with no overlap guard that both scan the same rows.
 
 ## 8. Side effects after the durable write (#30)
 

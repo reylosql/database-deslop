@@ -40,7 +40,9 @@ returning id;
 
 Shared caches leak the same way: a correctly scoped query wrapped in a cache whose key omits the tenant serves one tenant's rows to the next ([runtime/runtimes.md](runtime/runtimes.md)).
 
-- **Find:** `where: { id` / `where id = $` / `.where(eq(x.id, …))` in updates and deletes, and tenant-looking fields (`teamId`, `orgId`, `workspaceId`, `accountId`) in input schemas.
+Rows keyed by a device credential (a push endpoint, an FCM token, a device key) must follow the session: move the row to the user who registers it, delete it at sign-out, and check client-side "enabled" state against the server. Otherwise the next user on a shared device receives the last user's notifications.
+
+- **Find:** `where: { id` / `where id = $` / `.where(eq(x.id, …))` in updates and deletes; `unique (endpoint)` or `unique (token)` beside an owner column with a sign-out path that never touches it; and tenant-looking fields (`teamId`, `orgId`, `workspaceId`, `accountId`) in input schemas.
 - **Clear:** An ownership check on the same id earlier in the handler (a scoped pre-read), framework middleware that authorizes that id (tRPC `.use`, a Nest guard, a route loader), and ids derived server-side from an already-authorized parent. Read the middleware before reporting.
 
 ## 2. Resolve tenants from immutable ids (#18)
@@ -133,7 +135,9 @@ create table tasks (
 
 When `project_id` is nullable, bare `ON DELETE SET NULL` on `(tenant_id, project_id)` tries to null `tenant_id` too and fails `NOT NULL`. On `[PG15+]` use `ON DELETE SET NULL (project_id)`; elsewhere use `RESTRICT` or `CASCADE` intentionally.
 
-- **Find:** Child tables carrying `tenant_id` (or `account_id`, `org_id`) plus a parent FK that omits it.
+The same composite FK enforces per-user ownership: `foreign key (session_id, user_id) references chat_sessions (id, user_id)`.
+
+- **Find:** Child tables carrying `tenant_id` (or `account_id`, `org_id`) plus a parent FK that omits it; junction tables between two tenant-scoped parents that carry no tenant column at all (readers filtering joined rows by tenant "as defense in depth" are the tell).
 - **Clear:** A deliberate snapshot pair that must survive a transfer (a billing record keeping the account that paid), which is Rule 2's snapshot carve-out.
 
 ## 6. Hardened Postgres RLS (#22)
@@ -175,3 +179,12 @@ commit;
 ```
 
 - **Find:** `enable row level security`, `create policy`, `security definer`, `set_config(` / `SET app.` in migrations and request middleware.
+
+### Supabase and PostgREST
+
+- **Identity comes from `(select auth.uid())`**, not `SET LOCAL`; name the role in each policy (`to authenticated`).
+- **`FORCE` is not the fix there:** the API roles (`anon`, `authenticated`) are not table owners, and `service_role` bypasses RLS by design. Check which code paths use the service-role client instead.
+- **Cover every operation the client performs.** `.upsert()` is `INSERT ... ON CONFLICT DO UPDATE` and fails on its conflict path without an `UPDATE` policy; an `update` or `delete` that RLS filters out succeeds with zero rows.
+- **Default privileges** can grant new `public` tables and functions to `anon` and `authenticated`; check `pg_default_acl` and revoke explicitly.
+- **A `SECURITY DEFINER` function in an exposed schema** is callable at `/rest/v1/rpc/<name>` unless `EXECUTE` is revoked from `public`, `anon`, and `authenticated`.
+- **Find:** each `.from(t).insert|update|upsert|delete` checked against the policies on `t`.

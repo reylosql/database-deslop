@@ -52,7 +52,8 @@ Prisma `where` clauses accept filter objects (`{ not: "" }`, `{ gt: "" }`), and 
 
 - **`db push` in production:** Flag `prisma db push` (especially with `--accept-data-loss`) in deploy scripts or CI targeting staging/prod. Production must use `prisma migrate deploy`.
 - **Custom SQL migrations:** Prisma's schema DSL cannot declare `CHECK` constraints, partial unique indexes (`WHERE deleted_at IS NULL`), `EXCLUDE` constraints, triggers, or Postgres RLS. Author them via `npx prisma migrate dev --create-only` and edit the generated `migration.sql` before applying.
-- **Migrations are not atomic on Postgres.** Current engines split each `migration.sql` and run every statement separately; older ones sent the file as one simple-protocol script, an implicit transaction only when it holds several statements. A `CREATE INDEX CONCURRENTLY` alone in its own migration file works. A failure mid-file leaves the migration half-applied: recover with `prisma migrate resolve`, and keep risky statements in their own files.
+- **Migrations are not atomic on Postgres.** Current engines (prisma-engines `apply_migration_script`) split each `migration.sql` and run every statement separately; older ones sent the file as one simple-protocol script, an implicit transaction only when it holds several statements. A `CREATE INDEX CONCURRENTLY` alone in its own migration file works. A failure mid-file leaves the migration half-applied: recover with `prisma migrate resolve`, and keep risky statements in their own files.
+- **Generated auth models:** Better Auth and Auth.js CLIs generate Prisma models that copy the library's `index: true` flags and permissive defaults; review them like hand-written schema.
 - **SQLite table rebuilds:** When Prisma alters a SQLite column by creating a new table and copying rows, verify the generated `migration.sql` preserves any hand-added `CHECK` constraints, triggers, or `STRICT` modifiers.
 
 ## 6. Invariants in query extensions

@@ -154,7 +154,7 @@ Stack-specific checklists load on demand based on the dependencies and configs i
 | --- | --- |
 | Databases | Postgres 14–18, MySQL 8+, SQLite |
 | ORMs & query layers | Prisma, Drizzle, Reylo, Kysely, Knex, TypeORM, Sequelize, MikroORM |
-| Drivers | `pg`, `postgres.js`, `mysql2`, `better-sqlite3`, `node:sqlite`, `@libsql/client` |
+| Drivers | `pg`, `postgres.js`, `mysql2`, `better-sqlite3`, `node:sqlite`, `@libsql/client`, `supabase-js` |
 | Dialect packs | MySQL, SQLite |
 | Runtimes & poolers | Node serverless and Vercel Fluid compute, Bun, Cloudflare Workers & Hyperdrive, D1, Neon HTTP, PgBouncer, Next.js caching |
 
@@ -174,7 +174,7 @@ Core references and stack packs stay out of context until a task enters that are
 | [`skills/database-deslop/references/dialects-and-indexing.md`](skills/database-deslop/references/dialects-and-indexing.md) | Driver-boundary decoding, SQL traps, SARGability, keyset pagination, and read-only diagnostics |
 | [`skills/database-deslop/references/orm-and-round-trips.md`](skills/database-deslop/references/orm-and-round-trips.md) | N+1, write loops, Cartesian joins, and single-statement SQL replacements |
 | [`skills/database-deslop/references/orm/`](skills/database-deslop/references/orm/) | Per-ORM packs: [`prisma.md`](skills/database-deslop/references/orm/prisma.md), [`drizzle.md`](skills/database-deslop/references/orm/drizzle.md), [`kysely.md`](skills/database-deslop/references/orm/kysely.md), [`knex.md`](skills/database-deslop/references/orm/knex.md), [`typeorm.md`](skills/database-deslop/references/orm/typeorm.md), [`sequelize.md`](skills/database-deslop/references/orm/sequelize.md), [`mikro-orm.md`](skills/database-deslop/references/orm/mikro-orm.md), and [`reylo.md`](skills/database-deslop/references/orm/reylo.md) |
-| [`skills/database-deslop/references/driver/`](skills/database-deslop/references/driver/) | Per-driver packs: [`pg.md`](skills/database-deslop/references/driver/pg.md), [`postgres-js.md`](skills/database-deslop/references/driver/postgres-js.md), [`mysql2.md`](skills/database-deslop/references/driver/mysql2.md), [`better-sqlite3.md`](skills/database-deslop/references/driver/better-sqlite3.md), [`node-sqlite.md`](skills/database-deslop/references/driver/node-sqlite.md), and [`libsql.md`](skills/database-deslop/references/driver/libsql.md) |
+| [`skills/database-deslop/references/driver/`](skills/database-deslop/references/driver/) | Per-driver packs: [`pg.md`](skills/database-deslop/references/driver/pg.md), [`postgres-js.md`](skills/database-deslop/references/driver/postgres-js.md), [`mysql2.md`](skills/database-deslop/references/driver/mysql2.md), [`better-sqlite3.md`](skills/database-deslop/references/driver/better-sqlite3.md), [`node-sqlite.md`](skills/database-deslop/references/driver/node-sqlite.md), [`libsql.md`](skills/database-deslop/references/driver/libsql.md), and [`supabase-js.md`](skills/database-deslop/references/driver/supabase-js.md) |
 | [`skills/database-deslop/references/dialect/`](skills/database-deslop/references/dialect/) | Dialect packs: [`mysql.md`](skills/database-deslop/references/dialect/mysql.md) and [`sqlite.md`](skills/database-deslop/references/dialect/sqlite.md) |
 | [`skills/database-deslop/references/runtime/runtimes.md`](skills/database-deslop/references/runtime/runtimes.md) | Serverless and Fluid compute pools, Bun, Cloudflare Workers & Hyperdrive, D1, Neon HTTP, PgBouncer, and Next.js caching |
 | [`scripts/validate.mjs`](scripts/validate.mjs) | Zero-dependency repository, link, and guardrail validator |

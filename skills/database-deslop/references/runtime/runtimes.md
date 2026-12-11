@@ -20,7 +20,7 @@ When `DATABASE_URL` routes through a transaction-mode pooler (e.g., PgBouncer `p
 
 ## 3. Stateless HTTP drivers (Cloudflare D1, Neon HTTP)
 
-- `@neondatabase/serverless` HTTP (`neon(...)`) and Cloudflare D1 do **not** support interactive multi-round-trip `BEGIN ... COMMIT` transactions.
+- `@neondatabase/serverless` HTTP (`neon(...)`), Cloudflare D1, and supabase-js (PostgREST) do **not** support interactive multi-round-trip `BEGIN ... COMMIT` transactions.
 - **Flag:** Sequential `await` writes assuming transactional atomicity on HTTP drivers, or calling `db.transaction(...)` where unsupported.
 - **Fix:** Use `db.batch([...])` (single atomic HTTP round trip) for multi-write units that don't branch in JS, or switch to the WebSocket `Pool` driver when interactive read-then-write transactions are required.
 

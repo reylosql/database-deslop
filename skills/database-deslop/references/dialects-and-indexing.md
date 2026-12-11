@@ -88,7 +88,7 @@ MySQL needs the expanded `OR` form for a range scan ([dialect/mysql.md](dialect/
 **Tailing a sequence is not paging.** `WHERE seq > $cursor` over live inserts skips rows whose transactions commit after a higher `seq` was already read: sequence order is not commit order. Serialize writers per stream with `pg_advisory_xact_lock`, or read only below the oldest in-flight writer's position.
 
 - **Find:** `findMany` / `select` without `take` / `limit` on user-growing tables; `skip:` / `offset` fed by a page number; `where seq >` or `id >` cursors over tables still being inserted into.
-- **Clear:** Lists bounded by the data model (a user's handful of API keys, an enum-sized lookup table).
+- **Clear:** Lists bounded by the data model (a user's handful of API keys, users per tenant, an enum-sized lookup table); state the bound.
 
 ## 5. Index discipline (#35)
 
@@ -97,6 +97,7 @@ MySQL needs the expanded `OR` form for a range scan ([dialect/mysql.md](dialect/
 - **Specialized Postgres indexes:** `GIN (payload jsonb_path_ops)` when queries only use `@>`; `BRIN` for huge append-only time series; partial indexes for skewed subsets.
 - **Verify before recommending removal.** A narrower `UNIQUE` index is not redundant because a wider non-unique index shares its leading column. Check uniqueness, predicates, column order, collation, operator class, constraint ownership, and **production** primary and replica usage first.
 
+- **Find:** An index the diff adds that no query filters, joins, or sorts by, including library-declared `index: true` copied into the schema (an index on an encrypted secret is pure write cost).
 - **Clear:** ORMs and SQL migrations sometimes add FK indexes outside the schema DSL (Prisma `// @@partial_index` comments, raw `CREATE INDEX` migrations). Check the migrations before claiming an FK is unindexed.
 
 ## 6. Optional live diagnostics (read-only)

@@ -33,10 +33,12 @@ await db.delete(invoices).where(tenantId ? eq(invoices.tenantId, tenantId) : und
 ## 4. Upsert return values and conflict targets (`upsert-mismatch`)
 
 - **`onConflictDoNothing().returning()` returns `[]` on conflict:** Destructuring `const [row] = await db.insert(...).onConflictDoNothing().returning()` yields `undefined` when the row already existed. Either handle `undefined` (re-select) or use `onConflictDoUpdate` when you need the row back.
+- **Untargeted `onConflictDoNothing()`** matches any unique constraint, partial ones and the primary key included, and needs no `targetWhere`.
 - **Partial unique indexes:** If the backing unique index has a `WHERE` predicate (e.g., `WHERE deleted_at IS NULL`), `onConflictDoNothing({ target: ..., targetWhere: ... })` must pass a matching `targetWhere`, or Postgres raises `42P10`.
 
 ## 5. Migrations and `drizzle-kit` hazards
 
+- **Confirm the runner first.** Many repos keep `drizzle-kit` for `generate` and apply SQL with their own script; judge transaction scope from that script ([../migrations-and-ddl.md](../migrations-and-ddl.md#2-how-each-tool-wraps-migrations-in-transactions)).
 - **`drizzle-kit push` in production:** Flag `drizzle-kit push` in production deploy pipelines; it diffs live schema directly and can drop columns/tables. Production should run versioned SQL migrations (`drizzle-kit generate` + `migrate`).
 - **Interactive rename traps:** When renaming a column or table, `drizzle-kit generate` prompts whether it is a rename or create+drop; inspect the generated `.sql` file for unexpected `DROP COLUMN` + `ADD COLUMN` pairs that wipe existing data.
 - **Custom SQL migrations:** Use `npx drizzle-kit generate --custom` for primitives Drizzle cannot express cleanly (`EXCLUDE`, triggers, Postgres RLS policies, `NOT VALID` constraints, data backfills).

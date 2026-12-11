@@ -89,7 +89,9 @@ create table comments (
 
 ## 3. Concurrency (#24, #26)
 
-MySQL InnoDB defaults to `REPEATABLE READ`. An unindexed `UPDATE` or `DELETE` scans and locks every examined row plus index gaps, and `SELECT ... FOR UPDATE` on missing rows or `INSERT ... ON DUPLICATE KEY UPDATE` take gap locks that frequently deadlock. Index write predicates, retry `1213` around the whole transaction, and inspect lock waits under concurrency. `GET_LOCK()` is a session lock: release it in `finally`, and never rely on it behind a pooler that reassigns sessions.
+MySQL InnoDB defaults to `REPEATABLE READ`. An unindexed `UPDATE` or `DELETE` scans and locks every examined row plus index gaps, and `SELECT ... FOR UPDATE` on missing rows or `INSERT ... ON DUPLICATE KEY UPDATE` take gap locks that frequently deadlock. Index write predicates, retry `1213` around the whole transaction, and inspect lock waits under concurrency.
+
+Under `REPEATABLE READ`, a plain `SELECT COUNT(*)` after your own insert does not see a concurrent uncommitted insert, so insert-then-count does not enforce a cap. Lock the parent row first (`SELECT ... FROM workspaces WHERE id = ? FOR UPDATE`). Append to a JSON array column in SQL (`JSON_ARRAY_APPEND(COALESCE(col, JSON_ARRAY()), '$', CAST(? AS JSON))`) rather than reading and rewriting it in JS. `GET_LOCK()` is a session lock: release it in `finally`, and never rely on it behind a pooler that reassigns sessions.
 
 ## 4. Queries (#32, #34)
 

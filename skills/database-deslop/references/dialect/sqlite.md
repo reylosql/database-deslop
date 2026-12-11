@@ -9,6 +9,7 @@ Load this pack when the repository runs on SQLite, D1, or libSQL. It holds the S
 - **`STRICT` tables (#11):** dynamic affinity lets `'abc'` into an `INTEGER` column. Hand-written tables should be `STRICT`, which allows only `INT`, `INTEGER`, `REAL`, `TEXT`, `BLOB`, and `ANY` (it rejects the `BOOLEAN`, `DATETIME`, `VARCHAR`, and `NUMERIC` that Prisma emits). Model booleans as `INTEGER NOT NULL CHECK (active IN (0, 1))`.
 - **Instants (#11):** ISO-8601 UTC `TEXT`, or epochs whose unit is in the name (`*_s`, `*_ms`): unitless seconds passed to `new Date(sec)` silently land in 1970.
 - **Partial indexes** work as on Postgres (`WHERE archived_at IS NULL`).
+- **Case folding is ASCII-only (#2, #3).** Without ICU (`better-sqlite3`, `node:sqlite`, and D1 ship none), `lower()`, `upper()`, `LIKE`, and `COLLATE NOCASE` fold only A–Z. A JS `toLowerCase()` compared with a SQL `lower()` diverges on `É`, `Ü`, and Cyrillic, so a lookup misses and a case-insensitive unique admits near-duplicates. Normalize on one side only.
 - **JSON variant `CHECK` (#4)** must be null-safe, because a missing key reads as `NULL` and passes. A `CHECK` can require keys and reject cross-variant keys; rejecting arbitrary extra keys needs a trigger or boundary validation:
 
 ```sql
@@ -57,6 +58,8 @@ end;
 
 - **Table rebuilds and `PRAGMA foreign_keys`.** Altering column types, adding `STRICT`, or modifying constraints generally requires a 12-step table rebuild (SQLite 3.53+ supports altering `NOT NULL` directly). Remember `PRAGMA foreign_keys = OFF` is a **no-op inside an active transaction** — set it *before* `BEGIN`, recreate every index, trigger, and view tied to the table, run `PRAGMA foreign_key_check;` before committing, and **abort/rollback if any row returns** (if `foreign_keys` stayed `ON` during a drop, `ON DELETE CASCADE` deletes child rows silently and `foreign_key_check` will not catch them).
 
+When the migration runner opens the transaction itself (Drizzle, any batch runner), `PRAGMA foreign_keys = OFF` must be set on the runner's connection before it starts, never in the migration file: inside the transaction it is a no-op, and a rebuild's `DROP TABLE` on a referenced parent fires `ON DELETE CASCADE` on its children.
+
 ## 3. Transactions and connections (#23, #24, #27, #31)
 
 - **`BEGIN IMMEDIATE` for writes:** under `WAL`, a deferred `BEGIN` that reads first and later writes fails with `SQLITE_BUSY` regardless of `busy_timeout`. Start write transactions with `BEGIN IMMEDIATE` (`db.transaction(fn).immediate()` in `better-sqlite3`).
@@ -64,6 +67,7 @@ end;
 - **`INSERT OR REPLACE` deletes then inserts**, firing `ON DELETE CASCADE` on children and resetting omitted columns. Use `INSERT ... ON CONFLICT DO UPDATE`.
 - **Pragmas:** `journal_mode = WAL` persists on the file; `foreign_keys` and `busy_timeout` are per connection. `better-sqlite3` 13+ and `node:sqlite` enable `foreign_keys = 1` by default.
 - **Stateless HTTP (D1, libSQL over HTTP):** no interactive transactions; use `batch()`.
+- **App-owned queues:** with one writer, `UPDATE jobs SET status = 'processing', claimed_at = ? WHERE status = 'pending' AND id IN (...) RETURNING` is an atomic claim. Fence every later write and the stale-lease reset on the same predicate (`WHERE id = ? AND status = 'processing' AND claimed_at = ?`), and never key a lease on a column an FK action can null.
 
 ## 4. Queries (#32)
 

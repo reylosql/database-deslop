@@ -10,6 +10,7 @@ Who may read or write a row, and how the schema backs it (Rules 17–22). The ap
 4. [Parameterized raw SQL (#20)](#4-parameterized-raw-sql-20)
 5. [Composite tenant foreign keys (#21)](#5-composite-tenant-foreign-keys-21)
 6. [Hardened Postgres RLS (#22)](#6-hardened-postgres-rls-22)
+7. [Schema-per-tenant](#7-schema-per-tenant)
 
 ## 1. Authorize every id a request names (#17)
 
@@ -188,3 +189,13 @@ commit;
 - **Default privileges** can grant new `public` tables and functions to `anon` and `authenticated`; check `pg_default_acl` and revoke explicitly.
 - **A `SECURITY DEFINER` function in an exposed schema** is callable at `/rest/v1/rpc/<name>` unless `EXECUTE` is revoked from `public`, `anon`, and `authenticated`.
 - **Find:** each `.from(t).insert|update|upsert|delete` checked against the policies on `t`.
+
+## 7. Schema-per-tenant
+
+A schema per tenant moves tenancy from `WHERE` clauses to `search_path`, with its own failure modes:
+
+- **Derive the schema name from the immutable tenant id**, never from a slug or request input (#18, #20), and never set `search_path` from request data.
+- **A shared schema beside the tenant schemas** (users, billing, metadata) still needs this guide's row-level rules.
+- **Writes that span the shared and the tenant schema are one unit of work** (#23), even when they go through different pools or data sources.
+- **Per-tenant DDL fans out N times:** a migration that takes a lock per schema takes N locks, and catalog queries over every schema grow with the tenant count.
+

@@ -45,9 +45,17 @@ const getRecentInvoices = (tenantId: string) =>
 
 - **One request per instance (Lambda, classic Vercel):** a default `Pool({ max: 20 })` across 50 warm instances opens 1,000 connections and exhausts `max_connections`. Reuse a module-scope pool with a small `max`, or route through PgBouncer, Hyperdrive, or a managed pooler.
 - **Many requests per instance (Vercel Fluid compute, the default for new projects):** one instance serves concurrent requests from one module-scope pool, so the risk is in-instance starvation as well as `max_connections`. Size `max` for in-instance concurrency, always set `connectionTimeoutMillis`, and call `attachDatabasePool(pool)` from `@vercel/functions` (experimental) so idle clients close before the instance suspends.
+- **Prisma** sizes its pool with `connection_limit` and `pool_timeout` in the URL; `max` applies only to `pg` and `mysql2` pools.
 - **Always** set `idleTimeoutMillis` and `connectionTimeoutMillis`, and keep transactions to one checkout per request (a nested checkout doubles the connections each request needs).
 
 ## 6. Long-lived servers and Bun
 
 - **Bun and Node containers** hold a module-scope pool for the process lifetime; the Node pool rules apply unchanged. Check sub-pools per role (web, workers, cron) against the pooler's and the database's connection budgets.
 - **Read replicas:** a read routed to a replica right after a write on the primary can miss it. Route read-your-writes paths (the page after a form submit, a check before a write) to the primary, and document the staleness each replica read accepts.
+
+## 7. Background work on Vercel
+
+- **Crons have no single-flight.** A cron whose `maxDuration` exceeds its schedule interval overlaps itself; take a lock released in `finally`, or make each entry idempotent.
+- **`waitUntil` is best-effort.** Never put a consume-once write (deleting a used OAuth code, marking a token spent) in it; do that before responding.
+- **Hosted queues** (QStash and the like) are the claim mechanism for background jobs: set their deduplication id and parallelism rather than assuming one delivery.
+

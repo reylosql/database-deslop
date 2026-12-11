@@ -36,14 +36,14 @@ Whether a pending migration is atomic, and whether it can run `CREATE INDEX CONC
 | Tool | Transaction scope on Postgres | `CONCURRENTLY` |
 | --- | --- | --- |
 | **Prisma `migrate deploy`** | Current engines split each `migration.sql` and run every statement separately, so a migration is **not atomic**: a failure mid-file leaves it half-applied (recover with `prisma migrate resolve`). Older engines sent the file as one simple-protocol script, which is an implicit transaction only when it holds several statements | Works as the only statement in its own migration file |
-| **Drizzle `migrate()`** | One transaction around **all** pending migrations, not one per file | Fails inside the migrator. Some repos end the transaction mid-file with `COMMIT;` and a statement breakpoint; everything after it is non-atomic and must be idempotent. Otherwise run it as a separate step |
+| **Drizzle `migrate()`** | One transaction around **all** pending migrations, not one per file (on SQLite, one deferred `BEGIN`, so `PRAGMA foreign_keys` and `journal_mode` lines in a file do nothing) | Fails inside the migrator. Some repos end the transaction mid-file with `COMMIT;` and a statement breakpoint; everything after it is non-atomic and must be idempotent. Otherwise run it as a separate step |
 | **Kysely `Migrator`** | One transaction per migration by default | Disable transactions on the migrator, or run a separate step |
 | **Knex** | One transaction per migration | `export const config = { transaction: false }` |
 | **TypeORM** | `migrationsTransactionMode: 'all'` by default | Set `transaction = false` on the class **and** mode `'each'` or `'none'` |
 | **MikroORM** | One transaction per migration | `isTransactional(): boolean { return false; }` |
 | **Reylo Migrate** | One transaction per file with its history row; a lock wait is capped at 500 ms and the migration reruns | Generated automatically: indexes build `concurrently` and constraints split into `not valid` + `validate` files; `--blocking` overrides |
 | **dbmate / Goose** | One transaction per file | `-- migrate:no-transaction`, `-- +goose NO TRANSACTION` |
-| **A custom runner** (`migrate.mjs` and the like) | Read the script: per file or per batch, and whether a `catch` maps "already exists" errors (`42P07`, `42710`) to "applied", which silently skips the rest of the file | Whatever the script does |
+| **A custom runner** (`migrate.mjs`, upgrade commands) | Read the script: per file or per batch, whether data steps run outside the transaction, whether it sets `lock_timeout`, whether a `catch` maps "already exists" errors (`42P07`, `42710`) to "applied" (silently skipping the rest of the file), and whether two deploys can run it at once (take `pg_advisory_lock` around the sequence) | Whatever the script does |
 
 Confirm the runner before applying a row: many repos keep `drizzle-kit` or `prisma` for generating migrations and apply them with their own script.
 
@@ -154,6 +154,8 @@ alter table users alter column updated_at type timestamptz;
 commit;
 ```
 
+SQLite has no concurrent index build: `CREATE INDEX` holds the write lock for the whole build. That is fine when migrations run before the app starts; otherwise schedule large builds.
+
 - **Find:** In pending migrations on existing tables with more than trivial rows: `create index` without `concurrently`, `add constraint` without `not valid`, `alter column ... type`, `set not null`, four or more tables locked in one transaction with no `lock_timeout`, and backfill `update`s in the same file as DDL.
 - **Clear:** Lookup and config tables (tenants × a constant) are small. An `UPDATE` that repairs rows for a `CHECK` added in the same file is required ordering.
 
@@ -169,6 +171,7 @@ Old application releases keep serving while migrations deploy. Never drop a colu
   5. **Verify parity:** confirm zero mismatches between the columns.
   6. **Switch reads and retire old writers.**
   7. **Contract:** drop the old column in a later deploy once no running code references it.
+- **Enum skew between code and database:** a release that adds an enum value ships it in the application before the migration adds it to the database. A query listing every value (`In(Object.values(Status))`, `= ANY($1::status[])`) fails with `22P02` in between, and on a rolling deploy the old code reads rows holding the new value. Add the value one release before its first writer, compare via `::text` where the list comes from the app enum, and make exhaustive switches default safely.
 - **Evolving a live JSON Schema or enum `CHECK`:** widen the `CHECK` first (accept v1 and v2), deploy readers that accept both, switch writers to v2 and backfill v1 rows, then tighten the `CHECK` to v2 in a later migration.
 
 A backfill run at container start (`migrate && start`) is a snapshot: the old release keeps writing until cutover, so a backfill keyed on state the old code still changes needs a re-run after cutover or a guard in the new code.

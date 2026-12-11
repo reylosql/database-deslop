@@ -101,7 +101,7 @@ create table invoice_lines (
 );
 ```
 
-- **Find:** Columns named `total_*`, `*_count`, `full_*`, `is_*` beside a matching `*_at`; parent columns (`email`, `name`) repeated on child tables; a child carrying an FK plus a column derivable through it (`project_id` beside `sow_version_id`); a parent boolean mirroring a child row's existence (`users.two_factor_enabled` beside a `two_factors` row).
+- **Find:** Columns named `total_*`, `*_count`, `full_*`, `is_*` beside a matching `*_at`; parent columns (`email`, `name`) repeated on child tables; a child carrying an FK plus a column derivable through it (`project_id` beside `sow_version_id`); a parent boolean mirroring a child row's existence (`users.two_factor_enabled` beside a `two_factors` row); a JS normalizer and a SQL generated column or index expression that must agree, and comments saying "must stay in sync with".
 - **Clear:** A named snapshot, an append-only billing record, and a trigger-maintained read model are intentional. Audit a read model for the defects that matter instead: a trigger that swallows errors (`EXCEPTION WHEN OTHERS`) drifts silently, and a mirror no query reads is pure write amplification.
 
 ## 3. `NULL` and collation traps in `CHECK` and `UNIQUE` (#3)

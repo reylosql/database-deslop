@@ -46,6 +46,7 @@ Prisma `where` clauses accept filter objects (`{ not: "" }`, `{ gt: "" }`), and 
 - **Outer client inside `tx`:** Inside `prisma.$transaction(async (tx) => ...)`, every query must call `tx.*`, never the module-level `prisma.*`. Search for `$transaction(async () =>`: a callback that takes no `tx` runs nothing in the transaction.
 - **Unawaited writes & swallowed errors:** `items.forEach(async (item) => tx.item.create(...))` returns before writes execute. Catching and ignoring a Postgres error inside `tx` leaves the Postgres transaction in an aborted state (`25P02`) for all subsequent statements.
 - **Interactive tx timeouts:** Prisma's interactive `$transaction` defaults to `maxWait: 2000` ms and `timeout: 5000` ms. Calling Stripe/HTTP/email APIs inside `$transaction` holds a DB connection open and trips `P2028` under load — move external I/O outside the transaction. When the callback wrote through the outer client, those writes are already committed when `P2028` throws.
+- **Guarded writes:** `prisma.x.update({ where: { id, status: "pending" } })` (Prisma 5+) throws `P2025` when the precondition no longer holds; catch it as a lost race. `updateMany` returns `{ count }` for the same check. A related flag read earlier in the handler is not a guard; put it in the `where`.
 - **`upsert` concurrency:** Check that every `prisma.*.upsert()` targets a real `@unique` or `@@unique` constraint, and handle `P2002` retry when concurrent first-inserts collide on engines or paths where Prisma falls back to check-then-insert.
 
 ## 5. Migrations and DSL blind spots
@@ -56,11 +57,18 @@ Prisma `where` clauses accept filter objects (`{ not: "" }`, `{ gt: "" }`), and 
 - **Generated auth models:** Better Auth and Auth.js CLIs generate Prisma models that copy the library's `index: true` flags and permissive defaults; review them like hand-written schema.
 - **SQLite table rebuilds:** When Prisma alters a SQLite column by creating a new table and copying rows, verify the generated `migration.sql` preserves any hand-added `CHECK` constraints, triggers, or `STRICT` modifiers.
 
-## 6. Invariants in query extensions
+## 6. `relationMode` and schema layout
+
+- **`relationMode = "prisma"` emits no foreign keys** (PlanetScale and Vitess setups). `onDelete` actions run only through Prisma client deletes, so raw SQL, other clients, and consoles orphan rows. Require `@@index` on relation scalars, and report the setting once at the datasource, not per relation.
+- **Schemas may be a folder** (`prisma/schema/*.prisma`); find the `generator` and `datasource` blocks by search, not by path.
+- **On MySQL, `DateTime` maps to `DATETIME(3)`**, a zoneless type.
+- **Connection pool size** comes from `connection_limit` and `pool_timeout` in the URL, not a `max` option.
+
+## 7. Invariants in query extensions
 
 An invariant enforced in a Prisma `$extends` query extension or middleware (an idempotency key, a soft-delete filter, an "exclude locked users" filter) holds only for the operations it intercepts on the client that installs it. Unhandled operations (`update` paths, `createMany`, nested writes), `$queryRaw`, other `PrismaClient` instances, and other apps sharing the database bypass it. Move the invariant into a unique index, `CHECK`, or view.
 
-## 7. Query shape & runtime types (avoid false alarms)
+## 8. Query shape & runtime types (avoid false alarms)
 
 - **Do NOT flag default `include` as N+1:** Prisma batches `include` relations into bounded `WHERE fk IN (...)` queries (constant round trips, not proportional to N). Flag actual N+1 loops (`for`/`Promise.all` calling `prisma.*` per row) and unbatched GraphQL/tRPC field resolvers.
 - **Type boundaries:** `BigInt` fields return JS `bigint` (throws in `JSON.stringify` without conversion). `Decimal` fields return `Decimal.js` instances — serialize explicitly as strings in JSON APIs rather than coercing to `Number`.

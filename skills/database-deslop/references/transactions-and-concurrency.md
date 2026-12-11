@@ -81,7 +81,11 @@ where token_hash = $1
 returning user_id;
 ```
 
-- **Find:** A read of `status`, `balance`, `count`, or `version` followed by a write of the same row with no `WHERE` precondition, version, or lock; a token `findFirst` followed by a `delete` or `update` by id; an OTP check with no stored last-used step; a password hash read and verified outside the transaction, then overwritten by id inside it.
+A credential deleted in `waitUntil`, `after()`, or a background task is not consumed: two requests with the same code both mint tokens before the delete runs. Consume it first with a conditional delete and an affected-row check, then mint.
+
+A sync that fetches an external system's full state and overwrites the local row (`syncStripeDataToDatabase`) races itself when webhooks for one customer overlap, and the older snapshot can commit last. Serialize it per key, or guard the write on the fetch time (`WHERE synced_at < $fetch_started_at`).
+
+- **Find:** A read of `status`, `balance`, `count`, or `version` followed by a write of the same row with no `WHERE` precondition, version, or lock; `waitUntil(` or `after(` around a `.delete(` of a code or token; a token `findFirst` followed by a `delete` or `update` by id; an OTP check with no stored last-used step; a password hash read and verified outside the transaction, then overwritten by id inside it.
 - **Clear:** A write whose `WHERE` already carries the precondition, and single-writer paths (a cron guarded by a lock).
 
 ## 3. Checks inside the writing transaction (#25)
@@ -120,7 +124,11 @@ commit;
 
 `pg_advisory_xact_lock` releases at commit and works behind transaction poolers; session `pg_advisory_lock` does not ([runtime/runtimes.md](runtime/runtimes.md)).
 
-- **Find:** `count(` or `.length` compared with a limit, followed by an insert, outside a lock.
+Under MySQL's default `REPEATABLE READ`, a count after your own insert does not see a concurrent uncommitted insert, so insert-then-count does not hold a cap either; lock the parent row first ([dialect/mysql.md](dialect/mysql.md)).
+
+A Redis or cache lock (Redlock, `SET NX PX`) is not a fence: if it expires mid-work, the holder keeps writing. Back the invariant it serializes with a constraint or a unique idempotency key, or check a fencing token in the write.
+
+- **Find:** `count(` or `.length` compared with a limit, followed by an insert, outside a lock; insert then `count` in one MySQL transaction.
 
 ## 5. Find-or-create and upserts (#27)
 
@@ -213,7 +221,9 @@ Zero rows updated means the lease was lost: do not write, and treat the side eff
 
 Deleting or marking a job done **before** its work succeeds loses it on failure. Mark it after, or move it to a retry state.
 
-- **Find:** A dedupe or claim row inserted before the send with no lease or reclaim, which makes delivery at most once (a run killed by the platform's duration limit loses its claimed slots); `select … where status = 'pending'` followed by a separate update; `update jobs set status = … where id = $1` with no claim predicate; lease TTLs shorter than the handler's worst case; crons with no overlap guard that both scan the same rows.
+The same claim is owed outside SQL queues. Redis streams need a consumer group with `XACK` rather than `XRANGE` then `XDEL`. A cron that can run longer than its schedule interval overlaps itself, so it needs a single-flight lock released in `finally`, or per-entry idempotency. Hosted queues (QStash and the like) need their deduplication id and parallelism set.
+
+- **Find:** A dedupe or claim row inserted before the send with no lease or reclaim, which makes delivery at most once (a run killed by the platform's duration limit loses its claimed slots); `select … where status = 'pending'` followed by a separate update; `update jobs set status = … where id = $1` with no claim predicate; lease TTLs shorter than the handler's worst case; crons with no overlap guard that both scan the same rows; an `ON DELETE SET NULL` or `CASCADE` from another table onto a column a claim, lease, or reset predicate reads.
 
 ## 8. Side effects after the durable write (#30)
 
@@ -229,7 +239,11 @@ Fixes, smallest first: call after `COMMIT` with an idempotency key; schedule pos
 
 Compensating writes that restore a whole-row snapshot after a failed external call are lost-update hazards; restore with a version predicate.
 
-- **Find:** `fetch(`, `stripe.`, `resend.`, `openai.`, `sendEmail`, webhook senders inside `transaction(` bodies or before the state-changing write; `after(` or enqueue calls inside a transaction.
+**Derived state is a side effect.** Permission rules, entitlement caches, and search indexes rebuilt by a job after commit serve the old state until the job runs, and a lost enqueue leaves them stale for good. Enqueue through an outbox row written in the same transaction or reconcile periodically, and for authorization also check the source row at read time.
+
+**Mark a webhook's object done only after the effect it gates.** An invoice marked `completed` before the domain it pays for is provisioned makes the provider's retry skip the work. Claim with a guarded update, run the effect, then mark done.
+
+- **Find:** `fetch(`, `stripe.`, `resend.`, `openai.`, `sendEmail`, webhook senders inside `transaction(` bodies or before the state-changing write; `after(` or enqueue calls inside a transaction; an enqueue of a permission or index rebuild after an update to a visibility, role, or sharing column.
 - **Clear:** A row or advisory lock held across **one bounded** external call as a single-flight mutex: rotating OAuth refresh tokens (two concurrent refreshes invalidate each other) or reconciling against an external system's current state. Require a timeout on the call and a re-check after acquiring the lock; moving such a call after commit breaks it.
 
 ## 9. Pools, errors, and timeouts (#31)

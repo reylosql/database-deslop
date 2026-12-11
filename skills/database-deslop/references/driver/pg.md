@@ -6,6 +6,8 @@ Load this pack only when the repository uses `pg` or `@neondatabase/serverless`.
 
 ## 1. Runtime type traps
 
+These apply to raw `pg` results. A layer that passes per-query `types` (Prisma through `@prisma/adapter-pg`, Reylo) decodes on its own terms, and a global `setTypeParser` reaches only raw `pool.query` calls there.
+
 - **`int8` (`BIGINT`), `numeric`, and `count(*)` return strings:** `pg` returns OID 20 (`int8`) and OID 1700 (`numeric`) as JS strings (`"42"`). Hand-written type annotations like `res.rows as { count: number }[]` compile cleanly while `row.count + 1` evaluates to `"421"`.
   - **Do not confuse with >2^53 truncation:** `Number(row.count)` is fine for bounded counts; use `BigInt(row.id)` or keep strings for 64-bit IDs/snowflakes and integer cents or decimal strings for money.
 - **`DATE` (OID 1082) parses into local midnight:** `pg` converts Postgres `DATE '2026-03-01'` into `new Date(2026, 2, 1)` in the Node process's local timezone. In any east-of-UTC timezone (e.g., `Asia/Tokyo`), `.toISOString()` shifts it back to `'2026-02-28T15:00:00.000Z'`.
@@ -18,4 +20,5 @@ Load this pack only when the repository uses `pg` or `@neondatabase/serverless`.
 - **Leaked checked-out clients:** Every `const client = await pool.connect()` must call `client.release()` inside `finally`. On `ROLLBACK` failure or broken connection, pass `client.release(err)` so the pool discards the damaged socket.
 - **Transaction on `pool.query`:** Calling `await pool.query("BEGIN"); await pool.query("INSERT ..."); await pool.query("COMMIT");` checks out a **different** connection per call — queries do not run in a transaction and leave stray idle transactions on the pool. Always check out one `client = await pool.connect()`.
 - **Unhandled pool errors:** Attach `pool.on("error", ...)` so an idle backend disconnect does not crash the Node process with an unhandled `'error'` event.
-- **Timeouts & TLS:** Set `connectionTimeoutMillis` and `statement_timeout` (or `query_timeout`). Flag `ssl: { rejectUnauthorized: false }` in non-local configs (`tls-disabled`).
+- **Timeouts & TLS:** Set `connectionTimeoutMillis` (the default waits forever for a free client), `statement_timeout` (or `query_timeout`), and `idle_in_transaction_session_timeout`. Flag `ssl: { rejectUnauthorized: false }` in non-local configs (`tls-disabled`).
+- **Nested checkouts:** a helper that calls `pool.connect()` while its caller already holds a client needs two connections; with a small `max` and no `connectionTimeoutMillis`, concurrent requests deadlock the pool. Pass the caller's client down.

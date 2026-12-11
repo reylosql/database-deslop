@@ -1,20 +1,46 @@
-# Schema Modeling, Multi-Tenancy & Database Primitives
+# Schema Modeling & Database Primitives
 
-Worked Bad → Good SQL patterns for schema integrity, multi-tenancy, polymorphism, soft deletes, and database primitives (Rules 1–10, 32–33) across Postgres (14–18), MySQL (8.0.16+ / 8.4), and SQLite (3.37+ / 3.38+). Version-gated syntax is tagged inline.
+Worked Bad → Good SQL for schema integrity (Rules 1–6, 8–11) across Postgres 14–18, with MySQL 8.0.16+ and SQLite 3.37+ equivalents where they differ. Version-gated syntax is tagged inline. Every table a diff adds gets all of these rules; existing tables get the `[audit]` ones.
 
 ## Contents
 
-1. [Single Source of Truth & Null Constraints](#1-single-source-of-truth--null-constraints)
-2. [Polymorphism Decision Guide](#2-polymorphism-decision-guide)
-3. [Keys, Join Tables & Soft Deletes](#3-keys-join-tables--soft-deletes)
-4. [Multi-Tenancy: Composite FKs & Hardened RLS](#4-multi-tenancy-composite-fks--hardened-rls)
-5. [Database Primitives Over ORM Hooks](#5-database-primitives-over-orm-hooks)
+1. [Invariants in SQL, not TypeScript (#1)](#1-invariants-in-sql-not-typescript-1)
+2. [One fact in one place (#2)](#2-one-fact-in-one-place-2)
+3. [`NULL` and collation traps in `CHECK` and `UNIQUE` (#3)](#3-null-and-collation-traps-in-check-and-unique-3)
+4. [Polymorphism and owner columns (#4)](#4-polymorphism-and-owner-columns-4)
+5. [Deliberate `ON DELETE` actions (#5)](#5-deliberate-on-delete-actions-5)
+6. [Soft deletes (#6)](#6-soft-deletes-6)
+7. [Normal form, join tables, and keys (#8, #9)](#7-normal-form-join-tables-and-keys-8-9)
+8. [Database primitives over ORM hooks (#10)](#8-database-primitives-over-orm-hooks-10)
+9. [Dialect types and names (#11)](#9-dialect-types-and-names-11)
 
-## 1. Single Source of Truth & Null Constraints
+## 1. Invariants in SQL, not TypeScript (#1)
 
-### Unmanaged derived columns → Generated columns or views
+A TypeScript type, an ORM enum, or a hook documents an invariant without enforcing it. Bulk `UPDATE`s, raw SQL, migrations, consoles, and any second client write straight past it:
 
-Application hooks that compute `total_cents` or `full_name` are bypassed by bulk `UPDATE`s, SQL consoles, and migrations, leaving rows out of sync.
+```ts
+// Bad: status is "enforced" only by the TypeScript union
+status: text("status").$type<"draft" | "sent" | "paid">().notNull(),
+```
+
+The same column with the invariant in the schema:
+
+```sql
+alter table invoices
+  add constraint invoices_status_check check (status in ('draft', 'sent', 'paid'));
+```
+
+- **ORM query extensions and middleware** (Prisma `$extends`, Sequelize hooks, TypeORM subscribers) hold only on the client that installs them, and only for the operations they intercept. A second `PrismaClient` in another app, `createMany`, nested writes, and raw SQL skip them. Move the invariant into a unique index, `CHECK`, or FK.
+- **When the DSL cannot express it**, write it in a custom SQL migration (Rule 12, [migrations-and-ddl.md](migrations-and-ddl.md#1-closing-orm-dsl-blind-spots-12)).
+
+- **Find:** `$type<`, `text({ enum`, `@IsIn(`, `z.enum(` next to a plain `text` column, Prisma `$extends({ query:`, ORM `beforeCreate`/`beforeUpdate` hooks that validate, and FK-less `relations(...)`.
+- **Clear:** A `$type<>()` on a JSON column that already carries a `CHECK`, or whose shape no code branches on, is a lead at most. A hook that only fills defaults enforces nothing and claims nothing.
+
+## 2. One fact in one place (#2)
+
+### Derived columns → generated columns or views
+
+Application hooks that compute `total_cents` or `full_name` are bypassed by bulk `UPDATE`s, SQL consoles, and migrations, leaving rows out of sync:
 
 ```sql
 -- Bad: every writer must remember to recompute total_cents
@@ -35,11 +61,11 @@ create table order_items (
 );
 ```
 
-For cross-table rollups, default to a `VIEW` or query aggregation. On Postgres, reserve `MATERIALIZED VIEW` (with a `UNIQUE INDEX` for `REFRESH MATERIALIZED VIEW CONCURRENTLY`) for measured read bottlenecks; MySQL and SQLite do not have native materialized views.
+For cross-table rollups, default to a `VIEW` or query aggregation. On Postgres, reserve `MATERIALIZED VIEW` (with a `UNIQUE INDEX` for `REFRESH MATERIALIZED VIEW CONCURRENTLY`) for measured read bottlenecks.
 
-### Redundant state flags → Single fact or `CHECK`-bound pair
+### Redundant state flags → one fact or a `CHECK`-bound pair
 
-Pairing `is_verified` with `verified_at` creates impossible states (`is_verified = true` with `verified_at IS NULL`).
+Pairing `is_verified` with `verified_at` creates impossible states (`is_verified = true` with `verified_at IS NULL`). The same goes for a status column plus a boolean that encode one state two ways (`status = 'cancelled'` and `rescheduled = true`):
 
 ```sql
 -- Good (preferred): store one fact; expose a generated boolean if callers want it
@@ -58,9 +84,9 @@ create table orders (
 );
 ```
 
-### Accidental duplication vs. intentional immutable snapshots
+### Copied parent columns vs. snapshots and read models
 
-Do not copy mutable parent columns (`users.email`, `orgs.name`) onto child rows to avoid an indexed join. When a child row represents a distinct point-in-time historical fact that must *not* change when the parent changes, document or name it as a snapshot:
+Do not copy mutable parent columns (`users.email`, `orgs.name`) onto child rows to avoid an indexed join. A child row that records a point-in-time fact which must *not* follow the parent is a snapshot; name it as one:
 
 ```sql
 create table invoice_lines (
@@ -72,9 +98,12 @@ create table invoice_lines (
 );
 ```
 
-### `CHECK` and `UNIQUE` traps with `NULL`
+- **Find:** Columns named `total_*`, `*_count`, `full_*`, `is_*` beside a matching `*_at`, and parent columns (`email`, `name`) repeated on child tables.
+- **Clear:** A named snapshot, an append-only billing record, and a trigger-maintained read model are intentional. Audit a read model for the defects that matter instead: a trigger that swallows errors (`EXCEPTION WHEN OTHERS`) drifts silently, and a mirror no query reads is pure write amplification.
 
-In SQL three-valued logic, a `CHECK` constraint fails only when it evaluates to `FALSE` — `UNKNOWN` (`NULL`) passes silently. Likewise, a standard `UNIQUE` constraint treats every `NULL` as distinct, so `UNIQUE (tenant_id, external_id)` allows unlimited rows with `external_id IS NULL`.
+## 3. `NULL` and collation traps in `CHECK` and `UNIQUE` (#3)
+
+In SQL three-valued logic, a `CHECK` fails only when it evaluates to `FALSE`; `UNKNOWN` (`NULL`) passes. A standard `UNIQUE` treats every `NULL` as distinct, so `UNIQUE (tenant_id, external_id)` allows unlimited rows with `external_id IS NULL`:
 
 ```sql
 -- Bad: allows price_cents IS NULL and allows duplicate (tenant_id, NULL) rows
@@ -98,9 +127,28 @@ create table products (
 
 On Postgres < 15 or SQLite, enforce at-most-one-`NULL` per parent with a partial unique index (`CREATE UNIQUE INDEX ... ON products (tenant_id) WHERE external_id IS NULL`).
 
-## 2. Polymorphism Decision Guide
+Case and collation decide what "unique" means. Postgres `UNIQUE (email)` accepts `'Ada@x.com'` and `'ada@x.com'` as two accounts; MySQL's default `utf8mb4_0900_ai_ci` treats `'AbC123'` and `'abc123'`, or `'resume'` and `'résumé'`, as equal:
 
-Pick the representation based on **(1) whether variants own outbound foreign keys**, **(2) whether variant fields need native SQL types, per-column constraints, or planner statistics**, and **(3) what your database host supports**.
+```sql
+-- Postgres: case-insensitive email uniqueness
+create unique index users_email_lower_uidx on users (lower(email));
+```
+
+On MySQL, declare `COLLATE utf8mb4_0900_as_cs` or `utf8mb4_bin` on case-sensitive tokens and slugs.
+
+- **Find:** Nullable columns inside `CHECK` or `UNIQUE`, and `UNIQUE` on `email`, `slug`, `username`, or token columns.
+- **Clear:** A nullable column whose `NULL` legitimately means "not applicable" with no uniqueness claim. An email already stored lowercased by a `CHECK (email = lower(email))`.
+
+## 4. Polymorphism and owner columns (#4)
+
+### Owner columns need an exactly-one `CHECK`
+
+A row owned by a user **or** a team **or** an org, modeled as three nullable FKs with no `CHECK`, admits rows with no owner or two. Code that authorizes by "the owner" then picks one column and ignores the others:
+
+```sql
+alter table webhooks
+  add constraint webhooks_one_owner check (num_nonnulls(user_id, team_id, org_id) = 1);
+```
 
 ### Variant payloads (no outbound FKs)
 
@@ -123,7 +171,7 @@ create table notifications (
 );
 ```
 
-2. **`JSONB`/`JSON` + JSON Schema discriminated union (`oneOf`).** Best for closed, nested, or evolving config/event payloads when your host supports JSON Schema validation (`pg_jsonschema` ships on Supabase and Neon, not RDS, Aurora, Cloud SQL, AlloyDB, or Azure; MySQL 8.0.17+ ships native `JSON_SCHEMA_VALID()`).
+2. **`JSONB`/`JSON` + JSON Schema discriminated union (`oneOf`).** Best for closed, nested, or evolving config/event payloads when your host supports JSON Schema validation (`pg_jsonschema` ships on Supabase and Neon, not RDS, Aurora, Cloud SQL, AlloyDB, or Azure; MySQL 8.0.17+ ships native `JSON_SCHEMA_VALID()`, see [dialect/mysql.md](dialect/mysql.md)).
 
 Postgres with `pg_jsonschema` (note: Draft 2020-12 treats `"format": "email"` as an unvalidated annotation — use `"pattern"` if format checking is required):
 
@@ -162,74 +210,11 @@ create index notifications_webhook_url_idx
   where config ->> 'channel' = 'webhook';
 ```
 
-MySQL `[MySQL 8.0.17+]` uses Draft 4 (`"enum": ["email"]` instead of `"const"`):
-
-```sql
-create table notifications (
-  id bigint auto_increment primary key,
-  user_id bigint not null,
-  config json not null,
-  foreign key (user_id) references users (id),
-  check (json_schema_valid('{
-    "type": "object",
-    "oneOf": [
-      {
-        "properties": {
-          "channel": { "enum": ["email"] },
-          "address": { "type": "string", "minLength": 3 }
-        },
-        "required": ["channel", "address"],
-        "additionalProperties": false
-      },
-      {
-        "properties": {
-          "channel": { "enum": ["webhook"] },
-          "url": { "type": "string", "minLength": 1 },
-          "secret_id": { "type": "string", "minLength": 1 }
-        },
-        "required": ["channel", "url", "secret_id"],
-        "additionalProperties": false
-      }
-    ]
-  }', config))
-);
-```
-
-3. **Null-safe plain JSON `CHECK` (Postgres without `pg_jsonschema`, or SQLite `[SQLite 3.38+]` / 3.37 with JSON1).** Always guard against SQL `NULL` (missing JSON keys evaluate to `NULL`, which passes `CHECK` unless tested with a null-safe operator like `IS` or wrapped in `CASE`). On SQLite, a `CHECK` constraint enforces required keys and rejects cross-variant keys, though rejecting arbitrary unknown extra keys requires a trigger or app-boundary validation:
-
-```sql
--- SQLite: null-safe required-fields + cross-variant exclusion check
-create table notifications (
-  id integer primary key,
-  user_id integer not null references users (id),
-  config text not null check (
-    case
-      when json_valid(config) and json_type(config) is 'object' then
-        (
-          json_extract(config, '$.channel') is 'email'
-          and json_type(config, '$.address') is 'text'
-          and json_type(config, '$.url') is null
-          and json_type(config, '$.secret_id') is null
-        )
-        or (
-          json_extract(config, '$.channel') is 'webhook'
-          and json_type(config, '$.url') is 'text'
-          and json_type(config, '$.secret_id') is 'text'
-          and json_type(config, '$.address') is null
-        )
-      else 0
-    end
-  )
-) strict;
-```
-
-Always pair any JSON `CHECK` with negative tests (e.g., `{}`, `{"channel":"email"}`, `{"channel":"webhook","url":"x"}`, and cross-variant keys) to prove it cannot fail open.
+3. **Null-safe plain JSON `CHECK`** (Postgres without `pg_jsonschema`, or SQLite with JSON1; see [dialect/sqlite.md](dialect/sqlite.md) for the SQLite form). Missing JSON keys evaluate to `NULL`, which passes a `CHECK` unless tested with a null-safe operator or wrapped in `CASE`. Pair any JSON `CHECK` with negative tests (`{}`, `{"channel":"email"}`, `{"channel":"webhook","url":"x"}`, and cross-variant keys) to prove it cannot fail open.
 
 ### Polymorphic associations (needs outbound FKs)
 
-Never model multi-parent ownership with FK-less `target_type` + `target_id` when referential integrity is required (carve-outs: library-owned internal tables or append-only audit logs that intentionally outlive deleted targets).
-
-Postgres exclusive-arc FKs enforce real cascades and exactly one parent:
+Never model multi-parent ownership with FK-less `target_type` + `target_id` when referential integrity is required. Postgres exclusive-arc FKs enforce real cascades and exactly one parent:
 
 ```sql
 create table comments (
@@ -244,49 +229,43 @@ create index comments_post_id_idx on comments (post_id) where post_id is not nul
 create index comments_issue_id_idx on comments (issue_id) where issue_id is not null;
 ```
 
-On MySQL `[MySQL 8.0.16+]`, columns referenced in a `CHECK` constraint **cannot** use referential actions that modify the column (`ON DELETE SET NULL`, `ON UPDATE CASCADE`, `ON UPDATE SET NULL` — error `3823`; `ON DELETE CASCADE` and `ON DELETE RESTRICT` are allowed). When you need `SET NULL` semantics or many parent tables share the association, use `ON DELETE RESTRICT` and update/delete explicitly in a transaction, or invert into a shared parent (`comment_threads`):
+When many parent tables share the association, invert the relationship: each parent references a shared `comment_threads(id)` table. MySQL restricts referential actions on `CHECK` columns ([dialect/mysql.md](dialect/mysql.md)).
+
+- **Find:** Two or more nullable FK columns naming alternative owners, `*_type` + `*_id` column pairs, and `metadata`/`config` JSON columns whose shape code switches on.
+- **Clear:** Append-only audit logs that intentionally outlive deleted targets, and library-owned tables.
+
+## 5. Deliberate `ON DELETE` actions (#5)
+
+A cascade is a delete the application never wrote. From a catalog or config row onto financial or audit records, it erases history:
 
 ```sql
--- MySQL 8.0.16+: exclusive-arc FKs without cascading referential actions on CHECK columns
-create table comments (
-  id bigint auto_increment primary key,
-  post_id bigint null,
-  issue_id bigint null,
-  body text not null,
-  foreign key (post_id) references posts (id) on delete restrict,
-  foreign key (issue_id) references issues (id) on delete restrict,
-  check (((post_id is not null) + (issue_id is not null)) = 1)
+-- Bad: deleting an app row deletes every payment ever taken through it
+create table payments (
+  id bigint generated by default as identity primary key,
+  app_id bigint not null references apps (id) on delete cascade,
+  amount_cents bigint not null
+);
+
+-- Good: the parent cannot be deleted while history references it
+create table payments (
+  id bigint generated by default as identity primary key,
+  app_id bigint not null references apps (id) on delete restrict,
+  amount_cents bigint not null
 );
 ```
 
-When many parent tables share the association or cascading deletes are required on MySQL, invert the relationship (each parent references a shared `comment_threads(id)` table, or use per-parent join tables, noting per-parent join tables do not by themselves guarantee a single parent across tables).
+Prisma's `onDelete: Cascade` and TypeORM's `onDelete: "CASCADE"` emit the same DDL. Cascades are right for owned children that mean nothing without the parent (line items under an invoice, memberships under a team being deleted).
 
-## 3. Keys, Join Tables & Soft Deletes
+- **Find:** `on delete cascade`, `onDelete: Cascade`, `onDelete: "CASCADE"` on tables named for payments, invoices, ledgers, charges, refunds, events, or audit logs; FKs with no action at all where the ORM default differs from the database default.
+- **Clear:** Cascades from an aggregate root to its owned children, and cascades that a retention policy deliberately relies on.
 
-### Join-table uniqueness
-
-Prevent duplicate edges on many-to-many join tables with either a natural composite primary key or a surrogate `id` plus `UNIQUE (user_id, role_id)`:
-
-```sql
-create table user_roles (
-  user_id bigint not null references users (id) on delete cascade,
-  role_id bigint not null references roles (id) on delete cascade,
-  primary key (user_id, role_id)
-);
-
--- Add the reverse index when querying users by role
-create index user_roles_role_id_idx on user_roles (role_id);
-```
-
-Prefer `GENERATED BY DEFAULT AS IDENTITY` over `GENERATED ALWAYS AS IDENTITY` when fixtures, imports, or ORMs need to supply explicit IDs.
-
-### Soft delete consequences & alternatives
+## 6. Soft deletes (#6)
 
 In audit mode, flag **broken consequences** on soft-deleted tables (a non-partial `UNIQUE (email)` blocking re-signup when re-signup is expected, queries or joins forgetting `deleted_at IS NULL`, or indefinite retention of deleted personal data) rather than the mere presence of `deleted_at`.
 
 When designing a new table:
 
-- **Option A — Hard `DELETE` + `AFTER DELETE` archive trigger (`[PG / SQLite]` only).** MySQL does **not** fire triggers on `ON DELETE CASCADE`, so MySQL cascades silently drop child rows from archive triggers; on MySQL archive children explicitly in application code or a transaction. Do not assume an `id` column (composite-PK tables fail on `old.id`), remember `TRUNCATE` bypasses row triggers, and retain only approved non-PII fields or apply a TTL purge policy:
+- **Option A — Hard `DELETE` + `AFTER DELETE` archive trigger (`[PG / SQLite]`).** MySQL does not fire triggers on `ON DELETE CASCADE`, so archive children explicitly there. Do not assume an `id` column, remember `TRUNCATE` bypasses row triggers, and retain only approved non-PII fields or apply a TTL purge:
 
 ```sql
 -- Postgres: works on single-column and composite-key tables alike
@@ -309,95 +288,43 @@ create trigger users_archive_delete
   for each row execute function archive_deleted_row();
 ```
 
-- **Option B — Explicit domain archive (`archived_at`) + active-only uniqueness.** On Postgres/SQLite use a partial unique index (`WHERE archived_at IS NULL`); on MySQL 8+ use a generated column (`active_email VARCHAR(255) GENERATED ALWAYS AS (CASE WHEN archived_at IS NULL THEN email END) STORED, UNIQUE (active_email)`). Pair with a view (with `security_invoker = true` `[PG15+]` if RLS is enabled).
+- **Option B — Explicit domain archive (`archived_at`) + active-only uniqueness.** On Postgres and SQLite use a partial unique index (`WHERE archived_at IS NULL`); on MySQL use a generated column ([dialect/mysql.md](dialect/mysql.md)). Pair with a view (with `security_invoker = true` `[PG15+]` if RLS is enabled).
 
-## 4. Multi-Tenancy: Composite FKs & Hardened RLS
+- **Find:** `deleted_at`, `archived_at`, `is_deleted` columns; then the unique constraints on the same table and the queries that read it.
+- **Clear:** Tables where re-creation is impossible by design and the retained data carries no PII.
 
-### Composite tenant foreign keys
+## 7. Normal form, join tables, and keys (#8, #9)
 
-Row-Level Security filters visibility, not cross-tenant foreign-key references, and composite FKs protect referential writes while every by-id read, update, and delete must still scope by `tenant_id`. A child row with valid `tenant_id = 1` and valid `project_id = 99` (owned by tenant 2) passes simple single-column FKs unless the FK carries `tenant_id`:
+Comma-separated lists and numbered columns (`tag1`, `tag2`) cannot carry FKs, per-element constraints, or indexes. In new schema, use a child or junction table; use native arrays `[PG]` only when values never need FKs or per-element metadata.
+
+Prevent duplicate edges on many-to-many join tables with a composite primary key or a surrogate `id` plus `UNIQUE (user_id, role_id)`:
 
 ```sql
-create table projects (
-  id bigint generated by default as identity primary key,
-  tenant_id bigint not null references tenants (id),
-  name text not null,
-  unique (tenant_id, id)
+create table user_roles (
+  user_id bigint not null references users (id) on delete cascade,
+  role_id bigint not null references roles (id) on delete cascade,
+  primary key (user_id, role_id)
 );
 
-create table tasks (
-  id bigint generated by default as identity primary key,
-  tenant_id bigint not null references tenants (id),
-  project_id bigint not null,
-  title text not null,
-  foreign key (tenant_id, project_id) references projects (tenant_id, id) on delete cascade
-);
+-- Add the reverse index when querying users by role
+create index user_roles_role_id_idx on user_roles (role_id);
 ```
 
-When `project_id` is nullable, note that bare `ON DELETE SET NULL` on `(tenant_id, project_id)` attempts to null `tenant_id` too and fails `NOT NULL`. On `[PG15+]`, use column-list syntax: `ON DELETE SET NULL (project_id)`. On older Postgres, MySQL, or SQLite, use `ON DELETE RESTRICT` or `CASCADE` intentionally.
+Prefer `GENERATED BY DEFAULT AS IDENTITY` over `GENERATED ALWAYS AS IDENTITY` when fixtures, imports, or ORMs need to supply explicit IDs. On clustered-PK engines (MySQL InnoDB), random UUIDv4 keys fragment the primary index; prefer `IDENTITY` or `UUIDv7` `[PG18+ uuidv7()]`. Partition large tables instead of creating per-month or per-tenant tables.
 
-### Hardened Postgres RLS
+- **Clear:** Existing numbered slot columns that a product deliberately caps (a fixed set of tag slots) are a design choice, not an audit defect.
 
-Transaction-local context (`SET LOCAL`) prevents pooled connection leakage, but it is **not** authenticated identity by itself: a trusted server layer must set it per transaction on a non-superuser, non-`BYPASSRLS` role. Cover five subtle holes:
-
-1. **Enable `FORCE ROW LEVEL SECURITY` as well as `ENABLE`:** table owners bypass RLS by default unless `FORCE` is set (and most ORM setups connect as the migration/owner role).
-2. Enforce **both `USING` (reads/updates/deletes) and `WITH CHECK` (inserts/updates)** so a tenant cannot reassign `tenant_id` to another tenant.
-3. Wrap `current_setting('app.tenant_id', true)` in **`NULLIF(..., '')`**: after a `SET LOCAL` transaction commits, Postgres leaves the setting as `''` (empty string) rather than `NULL`, causing `''::bigint` to error on any later context-less query on that connection.
-4. Add **`WITH (security_invoker = true)` `[PG15+]`** on every view reading an RLS table — ordinary views run with the view owner's privileges and bypass RLS when owned by the migration role (on PG 14, revoke direct view privileges or design table-level roles instead).
-5. Pin any `SECURITY DEFINER` helper called by a policy with `SET search_path = ''`, keep it in a private schema, and `REVOKE EXECUTE ... FROM PUBLIC`.
-
-```sql
-alter table documents enable row level security;
-alter table documents force row level security;
-
-create policy documents_tenant_isolation on documents
-  for all
-  to app_user
-  using (tenant_id = (select nullif(current_setting('app.tenant_id', true), '')::bigint))
-  with check (tenant_id = (select nullif(current_setting('app.tenant_id', true), '')::bigint));
-
-create index documents_tenant_id_idx on documents (tenant_id);
-
--- Postgres 15+: views over RLS tables must run as the invoking role
-create view active_documents with (security_invoker = true) as
-  select id, tenant_id, title
-  from documents
-  where archived_at is null;
-```
-
-Bind tenant context inside each request's transaction on the non-superuser `app_user` role:
-
-```sql
-begin;
-select set_config('app.tenant_id', $1::text, true); -- true = transaction-local
-select id, title from active_documents order by id desc limit 50;
-commit;
-```
-
-## 5. Database Primitives Over ORM Hooks
+## 8. Database primitives over ORM hooks (#10)
 
 ### Conditional uniqueness & non-overlapping ranges
 
-"At most one default payment method per user" on Postgres and SQLite uses a partial unique index; on MySQL 8+ (which lacks partial indexes), project the active key through a generated column:
+"At most one default payment method per user" on Postgres and SQLite uses a partial unique index (MySQL projects the key through a generated column, see [dialect/mysql.md](dialect/mysql.md)):
 
 ```sql
 -- Postgres / SQLite
 create unique index payment_methods_one_default_uidx
   on payment_methods (user_id)
   where is_default;
-```
-
-On MySQL 8+, use a stored generated column that evaluates to `NULL` when inactive (since MySQL allows multiple `NULL`s in a `UNIQUE` index):
-
-```sql
--- MySQL 8+
-create table payment_methods (
-  id bigint auto_increment primary key,
-  user_id bigint not null,
-  is_default boolean not null default false,
-  default_user_id bigint generated always as (case when is_default then user_id end) stored,
-  unique key payment_methods_one_default_uidx (default_user_id)
-);
 ```
 
 For non-overlapping schedules or bookings on Postgres, replace racy pre-flight `SELECT` checks with an exclusion constraint:
@@ -414,9 +341,9 @@ create table room_bookings (
 );
 ```
 
-### Safe `updated_at` maintenance (without stale-write rollbacks)
+### Safe `updated_at` maintenance
 
-ORM hooks (`@updatedAt`, `$onUpdate`) are skipped by bulk SQL and migrations. In a Postgres `BEFORE UPDATE` trigger, **do not** skip updating when `NEW.updated_at IS DISTINCT FROM OLD.updated_at` — ORMs that write all columns (`.save()`) send stale timestamps and move `updated_at` backwards. Keep only an explicit session bypass for intentional backfills, guard no-op updates with `WHEN (OLD.* IS DISTINCT FROM NEW.*)`, and note that `now()` / `current_timestamp` returns transaction start time (use `clock_timestamp()` only when measuring wall-clock progress inside a long batch):
+ORM hooks (`@updatedAt`, `$onUpdate`) are skipped by bulk SQL and migrations. In a Postgres `BEFORE UPDATE` trigger fed by an ORM that writes every column (`.save()`), do **not** skip updating when `NEW.updated_at IS DISTINCT FROM OLD.updated_at`: stale timestamps would move `updated_at` backwards. Keep only an explicit session bypass for intentional backfills, guard no-op updates with `WHEN (OLD.* IS DISTINCT FROM NEW.*)`, and note that `now()` returns transaction start time:
 
 ```sql
 -- Postgres
@@ -436,19 +363,7 @@ create trigger users_set_updated_at
   execute function set_updated_at();
 ```
 
-On MySQL 8+, declare `updated_at datetime(6) not null default current_timestamp(6) on update current_timestamp(6)` natively (no trigger needed). On SQLite, do **not** guard `AFTER UPDATE` with `WHEN new.updated_at = old.updated_at` — a full-row save sending a stale `updated_at` skips the trigger and moves `updated_at` backwards, and under `PRAGMA recursive_triggers = ON` rapid same-millisecond updates hit `triggers nested too deep`. Scope the trigger explicitly to business columns (`AFTER UPDATE OF ...`) so updating `updated_at` itself cannot recurse:
-
-```sql
--- SQLite: resists stale full-row writes and stays safe under PRAGMA recursive_triggers = ON
-create trigger users_set_updated_at
-  after update of email, name on users
-  for each row
-begin
-  update users
-  set updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-  where id = old.id;
-end;
-```
+In a hand-written SQL stack where no statement sends a stale `updated_at`, a trigger that lets an explicit value win is fine. MySQL declares `ON UPDATE CURRENT_TIMESTAMP(6)` natively, and SQLite needs a column-scoped trigger ([dialect/sqlite.md](dialect/sqlite.md)).
 
 ### Inlinable `LANGUAGE sql` functions (`[PG]`)
 
@@ -467,28 +382,21 @@ as $$
 $$;
 ```
 
-### Race-free database job queues with lease recovery (`SKIP LOCKED`)
+Queue tables (`SKIP LOCKED` claims and leases) are in [transactions-and-concurrency.md](transactions-and-concurrency.md#7-queue-claims-and-lease-fencing-29).
 
-Postgres and MySQL 8+ both support `SKIP LOCKED`. Always pair a claim with a lease timestamp (`locked_until`) so jobs held by a crashed worker can be reclaimed, and make handlers idempotent via an idempotency key because reclaimed jobs can execute at least once:
+## 9. Dialect types and names (#11)
 
-```sql
--- Postgres: atomic claim of queued or lease-expired jobs in one statement
-with next_job as (
-  select id
-  from jobs
-  where (status = 'queued' and run_at <= now())
-     or (status = 'running' and locked_until <= now())
-  order by run_at, id
-  for update skip locked
-  limit 1
-)
-update jobs j
-set
-  status = 'running',
-  started_at = now(),
-  locked_until = now() + interval '5 minutes',
-  attempts = attempts + 1
-from next_job
-where j.id = next_job.id
-returning j.id, j.kind, j.payload, j.idempotency_key;
-```
+For new Postgres schema:
+
+| Avoid | Prefer | Why |
+| --- | --- | --- |
+| `SERIAL` | `BIGINT GENERATED BY DEFAULT AS IDENTITY` | `SERIAL` leaks sequence ownership and permission quirks |
+| `MONEY` | `NUMERIC` or integer minor units | `MONEY` is locale-dependent |
+| `CHAR(n)` | `TEXT` + `CHECK (length(col) <= n)` | `CHAR(n)` pads with spaces |
+| `TIMETZ` | `TIME` + an IANA zone column | `TIMETZ` breaks across DST |
+| `timestamp` for instants | `timestamptz` | A zoneless column mixes zones when the session `TimeZone` is not UTC |
+| Quoted `"Users"` / `"userId"` | lowercase `snake_case` | Mixed-case identifiers must be quoted forever |
+
+A zoneless `timestamp` plus an IANA zone column is correct for future civil times (a meeting at 09:00 Berlin time). MySQL uses UTC `DATETIME(6)`, and SQLite uses `STRICT` tables with ISO-8601 UTC text or unit-named epochs ([dialect/mysql.md](dialect/mysql.md), [dialect/sqlite.md](dialect/sqlite.md)).
+
+- **Clear:** Prisma and TypeORM default to quoted camelCase identifiers and `timestamp(3)`. On existing schema these are not defects; zoneless timestamps matter only where SQL-side `now()` runs under a non-UTC session or the driver and ORM parse them differently (Rule 7).

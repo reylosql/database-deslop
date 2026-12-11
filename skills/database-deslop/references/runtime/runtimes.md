@@ -1,6 +1,6 @@
 # Runtimes, poolers, & framework caching stack pack
 
-*Verified: 2026-12-09 (Cloudflare Workers/Hyperdrive/D1, Vercel/Node serverless, PgBouncer, Next.js `'use cache'`)*
+*Verified: 2026-12-11 (Cloudflare Workers/Hyperdrive/D1, Vercel Functions and Fluid compute, Node serverless, Bun, PgBouncer, Next.js `'use cache'`)*
 
 Load this pack when the repository deploys to serverless/edge runtimes, uses a connection pooler, or caches DB reads at the framework layer.
 
@@ -38,9 +38,16 @@ const getRecentInvoices = (tenantId: string) =>
   )();
 ```
 
+- **Clear:** A cached function whose result is a global aggregate (install counts, a public catalog) needs no tenant key.
 - **Check:** Verify every `unstable_cache(fn, keyParts)`, `'use cache'` function (making sure `tenantId` is an explicit argument rather than closed-over/omitted), Redis `get/set`, or CDN-cached route handler includes `tenantId` (and user/role scope when rows are user-private) explicitly in the cache key and invalidation tags, and never caches tenant responses with `Cache-Control: public`.
 
 ## 5. Node serverless (Vercel Functions / AWS Lambda)
 
-- **Connection exhaustion:** A default `Pool({ max: 20 })` across 50 warm Lambda instances opens 1,000 connections and exhausts Postgres `max_connections`.
-- **Fix:** Reuse a module-scope pool singleton across warm invocations with a small `max` (or route through PgBouncer / Hyperdrive / managed pooler) and set `idleTimeoutMillis` and `connectionTimeoutMillis`.
+- **One request per instance (Lambda, classic Vercel):** a default `Pool({ max: 20 })` across 50 warm instances opens 1,000 connections and exhausts `max_connections`. Reuse a module-scope pool with a small `max`, or route through PgBouncer, Hyperdrive, or a managed pooler.
+- **Many requests per instance (Vercel Fluid compute, the default for new projects):** one instance serves concurrent requests from one module-scope pool, so the risk is in-instance starvation as well as `max_connections`. Size `max` for in-instance concurrency, always set `connectionTimeoutMillis`, and call `attachDatabasePool(pool)` from `@vercel/functions` (experimental) so idle clients close before the instance suspends.
+- **Always** set `idleTimeoutMillis` and `connectionTimeoutMillis`, and keep transactions to one checkout per request (a nested checkout doubles the connections each request needs).
+
+## 6. Long-lived servers and Bun
+
+- **Bun and Node containers** hold a module-scope pool for the process lifetime; the Node pool rules apply unchanged. Check sub-pools per role (web, workers, cron) against the pooler's and the database's connection budgets.
+- **Read replicas:** a read routed to a replica right after a write on the primary can miss it. Route read-your-writes paths (the page after a form submit, a check before a write) to the primary, and document the staleness each replica read accepts.

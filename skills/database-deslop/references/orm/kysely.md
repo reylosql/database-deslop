@@ -34,3 +34,8 @@ await q.execute();
 - **Outer `db` inside `trx`:** Inside `db.transaction().execute(async (trx) => ...)`, every query must use `trx`, never outer `db`.
 - **`onConflict(...).doNothing().returning(...)`:** Returns `undefined` via `.executeTakeFirst()` when a conflict occurs; handle the missing row or switch to `.doUpdateSet(...)`.
 - **`Migrator` owns the transaction:** On Postgres, Kysely's `Migrator` runs each migration inside its own transaction by default (unless `disableTransactions` is enabled on the migrator or a separate non-transactional runner is used). Do **not** assume `await db.executeQuery(...)` inside a migration `up(db)` runs outside a transaction — `CREATE INDEX CONCURRENTLY` will fail with `25001` unless transactions are disabled for that migration step.
+
+## 5. Pools and generated types
+
+- **`PostgresDialect` takes the `pg.Pool` you build and attaches no `'error'` listener to it.** Add `pool.on("error", …)` yourself, or an idle backend disconnect crashes Node ([../driver/pg.md](../driver/pg.md)).
+- **`prisma-kysely` and `kysely-codegen` types are generated** from `schema.prisma` or the live database, so Rule 1's "hand-written Kysely interfaces" concern does not apply to them. Hand-written `Database` interfaces still emit no constraint.

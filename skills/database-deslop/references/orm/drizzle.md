@@ -19,7 +19,8 @@ await db.delete(invoices).where(tenantId ? eq(invoices.tenantId, tenantId) : und
 ## 2. Type assertions that enforce nothing in SQL
 
 - **`$type<T>()` and `` `` sql<T>`...` `` ``** are pure TypeScript casts. They emit zero SQL constraints and do not transform driver output at runtime.
-  - Classic counterexample on `pg`: `` `` sql<number>`count(*)` `` `` returns `"42"` (a string) at runtime, so `row.count + 1 === "421"`. Use `` `` sql<number>`count(*)::int` `` `` or `.mapWith(Number)`.
+  - Classic counterexample on `pg`: `` `` sql<number>`count(*)` `` `` returns `"42"` (a string) at runtime, so `row.count + 1 === "421"`. Use `` `` sql<number>`count(*)::int` `` `` or `.mapWith(Number)`. A result already wrapped in `Number(...)` at the read is fine.
+  - A `$type<>()` on a JSON column that a `CHECK` already constrains, or whose shape no code branches on, is a lead at most.
 - **`sql.raw(input)`** injects raw SQL without parameterization. Flag any non-literal input to `sql.raw()`, or dynamic identifiers built without an explicit allowlist.
 
 ## 3. Transactions (`tx-escape`, `tx-external-io`)
@@ -39,9 +40,16 @@ await db.delete(invoices).where(tenantId ? eq(invoices.tenantId, tenantId) : und
 - **`drizzle-kit push` in production:** Flag `drizzle-kit push` in production deploy pipelines; it diffs live schema directly and can drop columns/tables. Production should run versioned SQL migrations (`drizzle-kit generate` + `migrate`).
 - **Interactive rename traps:** When renaming a column or table, `drizzle-kit generate` prompts whether it is a rename or create+drop; inspect the generated `.sql` file for unexpected `DROP COLUMN` + `ADD COLUMN` pairs that wipe existing data.
 - **Custom SQL migrations:** Use `npx drizzle-kit generate --custom` for primitives Drizzle cannot express cleanly (`EXCLUDE`, triggers, Postgres RLS policies, `NOT VALID` constraints, data backfills).
-- **No per-migration opt-out for `CONCURRENTLY`:** Drizzle's `migrate()` executes each migration file inside a transaction block. Postgres rejects `CREATE INDEX CONCURRENTLY` inside a transaction — run concurrent index builds in a separate non-transactional step outside `migrate()`.
+- **One transaction for every pending migration:** Drizzle's Postgres `migrate()` wraps **all** pending migrations in a single transaction, not one per file, so one failure rolls back the whole batch. Postgres rejects `CREATE INDEX CONCURRENTLY` inside it. Some repos end the transaction mid-file with `COMMIT;` plus `--> statement-breakpoint`; everything after that line runs outside any transaction and must be idempotent (and guard against leftover `INVALID` indexes). Otherwise run concurrent builds as a separate step.
 
-## 6. Query shape (avoid false alarms)
+## 6. Locking and conflict helpers
+
+- **Row locks:** `.for("update")` / `.for("update", { skipLocked: true })` on a select inside `db.transaction` (on `tx`).
+- **Guarded upserts:** `onConflictDoUpdate({ target, set, setWhere })` updates only when the predicate holds, which is how a stale claim is stolen without overwriting a fresh one. The partial-index predicate is `targetWhere` (older versions call it `where`).
+- **Identifiers:** build dynamic identifiers with `sql.identifier(name)` from an allowlist, never `sql.raw(name)`.
+- **Timestamps:** Drizzle parses zoneless `timestamp` as UTC while `postgres.js` alone parses it in the process's local zone; raw `db.execute` reads and Drizzle reads of the same column can disagree.
+
+## 7. Query shape (avoid false alarms)
 
 - Do not flag 2–3 constant sequential queries or Drizzle relational `db.query.*.findMany({ with: ... })` without checking the emitted SQL and cardinality.
 - Flag real N+1 loops (`for` / `Promise.all(rows.map(...))` executing queries per parent row), row-by-row `insert` loops where a single `.values(batch)` works, and unbounded list endpoints missing `.limit(...)`.

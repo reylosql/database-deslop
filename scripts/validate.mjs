@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Zero-dependency repository validator for reylosql/database-deslop.
- * Checks SKILL.md frontmatter, contiguous 1..33 numbered rules, BFS reachability of every
+ * Checks SKILL.md frontmatter, contiguous 1..N numbered rules, BFS reachability of every
  * reference file and stack pack, internal links and GitHub anchors, Markdown guardrails,
  * zero executable scripts inside the skill folder, and plugin manifests.
  */
@@ -120,7 +120,7 @@ function validate() {
     }
   }
 
-  // 2. Contiguous numbered rules in SKILL.md (1..33)
+  // 2. Contiguous numbered rules in SKILL.md (1..N)
   const body = fmMatch ? skillText.slice(fmMatch[0].length) : skillText;
   const rules = [...body.matchAll(RULE_RE)].map((m) => ({ num: Number(m[1]), title: m[2] }));
   if (rules.length === 0) {
@@ -210,7 +210,7 @@ function validate() {
     checkLinks(README_MD, false);
   }
 
-  const stackPackDirs = new Set(["orm", "driver", "runtime"]);
+  const stackPackDirs = new Set(["orm", "driver", "dialect", "runtime"]);
   const stackPacks = refFiles.filter((f) => {
     const rel = path.relative(REFS_DIR, f);
     return stackPackDirs.has(rel.split(path.sep)[0]);

@@ -19,7 +19,7 @@
 <div align="center">
   <a href="#install">Install</a>
   <span>&nbsp;&nbsp;•&nbsp;&nbsp;</span>
-  <a href="#rules">33 Rules</a>
+  <a href="#rules">37 Rules</a>
   <span>&nbsp;&nbsp;•&nbsp;&nbsp;</span>
   <a href="#supported-stacks">Supported stacks</a>
   <span>&nbsp;&nbsp;•&nbsp;&nbsp;</span>
@@ -36,9 +36,10 @@
 
 Coding agents default to application-layer shortcuts instead of real SQL invariants. This skill teaches your agent to enforce them in the database:
 
-- 🏛️ **Real relational modeling** — single source of truth, First Normal Form, sound polymorphism, and native DB primitives
-- 🔒 **Concurrency and multi-tenancy** — transactions, lock ordering, composite tenant FKs, and hardened Postgres RLS
-- 🛡️ **Zero-downtime DDL** — non-blocking Postgres indexes and constraints, plus immutable migrations and prod-parity dev DBs
+- 🏛️ **Real relational modeling** — invariants in SQL, one fact in one place, sound polymorphism, deliberate `ON DELETE`, and native DB primitives
+- 🛡️ **Zero-downtime DDL** — non-blocking Postgres indexes and constraints, pending-migration review, and prod-parity dev DBs
+- 🔐 **Access and tenancy** — every id scoped to the session, tenants resolved by immutable ids, composite tenant FKs, and hardened RLS
+- 🔒 **Concurrency** — guarded writes, safe retries, fenced queue claims, and side effects after commit
 - 🎯 **Noise-gated audits** — `(confirmed)` vs `(lead)` findings with the smallest native in-stack fix
 - 📦 **On-demand stack packs** — loads only the checklists for your ORM, driver, and runtime
 - 🧪 **Live-tested SQL** — verified against Postgres 14 and 18, MySQL 8.4, and SQLite
@@ -83,61 +84,65 @@ Audit this codebase's database layer with database-deslop and prioritize confirm
 Design the billing and webhook tables with database-deslop, including accept and reject SQL fixtures.
 ```
 
-In audit mode, the agent tags findings as `(confirmed)` or `(lead)` and skips `[design]` defaults on existing schemas. It recommends the smallest native in-stack fix first and ends with a Coverage ledger. In design mode, it pairs each invariant with accept and reject SQL fixtures on a production-parity scratch database.
+In audit mode, every table and migration a diff adds gets the full modeling standard, while existing schema gets only the defect rules. Findings are tagged `(confirmed)` or `(lead)`. It recommends the smallest native in-stack fix first and ends with a Coverage ledger. In design mode, it pairs each invariant with accept and reject SQL fixtures on a production-parity scratch database.
 
 <br />
 
 ## Rules
 
-Thirty-three rules across five areas, starting with the schema:
+Thirty-seven rules across five areas, starting with the schema:
 
 ### Schema & modeling
 
-1. Enforce invariants in SQL, not just TypeScript
-2. Replace derived columns and redundant flags
-3. Don't copy mutable parent columns
-4. Guard `CHECK` and `UNIQUE` against `NULL`
-5. Enforce First Normal Form
-6. Use sound polymorphism patterns
-7. Declare real FKs, join uniqueness, and monotonic keys
-8. Fix uniqueness and PII retention on soft deletes
-9. Prefer database primitives over ORM hooks
-10. Use sound dialect types and `snake_case` names
-11. Prevent `BIGINT`, decimal, and timestamp truncation
+1. Enforce invariants in SQL, not in TypeScript or ORM hooks
+2. Keep each fact in one place
+3. Guard `CHECK` and `UNIQUE` against `NULL` and collation
+4. Bind variant and owner columns with a `CHECK`
+5. Choose every `ON DELETE` deliberately
+6. Fix uniqueness and PII retention on soft deletes
+7. Decode values losslessly at the driver boundary
+8. Enforce First Normal Form
+9. Declare join uniqueness and monotonic keys
+10. Prefer database primitives over ORM hooks
+11. Use sound dialect types and `snake_case` names
 
 ### Migrations & DDL
 
-12. Add missing SQL primitives via custom migrations
-13. Build Postgres indexes and constraints non-blockingly
-14. Audit pending DDL for renames, casts, and rewrites
-15. Keep migrations immutable and mirror prod in dev
-16. Disable schema auto-sync in production
+12. Author missing primitives in custom SQL migrations
+13. Read every pending migration's SQL
+14. Build indexes and constraints without blocking writes
+15. Change schema only through versioned, immutable migrations
+16. Test against production's engine
 
-### Queries & indexing
+### Access & tenancy
 
-17. Avoid `NOT IN (NULL)`, `BETWEEN`, and nullability traps
-18. Keep predicates SARGable and escape `LIKE` wildcards
-19. Bound list queries and use keyset pagination
-20. Index foreign keys and check prod stats before drops
-21. Eliminate N+1 query loops
-22. Split multi-collection Cartesian joins
-23. Batch row-by-row write loops
-24. Filter, sort, and aggregate in SQL
+17. Authorize every id a request names
+18. Resolve tenants from immutable ids
+19. Never let a missing value widen a query
+20. Parameterize every raw-SQL entry point
+21. Enforce co-tenancy with composite FKs
+22. Harden Postgres RLS, views, and `SECURITY DEFINER`
 
 ### Transactions & concurrency
 
-25. Wrap multi-write units in a transaction
-26. Prevent lost updates on read-modify-write
+23. Run each unit of work in one transaction on one connection
+24. Guard state changes in the write itself
+25. Re-check guards inside the writing transaction
+26. Serialize set invariants and quotas
 27. Back find-or-create with unique constraints
-28. Order multi-row locks and retry whole transactions
-29. Keep external I/O out of transactions
-30. Share pools, handle errors, and set timeouts
+28. Retry only what is safe to retry
+29. Claim queue work atomically and fence leases
+30. Keep side effects after the durable write
+31. Share pools, handle errors, and set timeouts
 
-### Security & multi-tenancy
+### Queries & scale
 
-31. Parameterize every raw-SQL entry point
-32. Enforce multi-tenancy with composite FKs
-33. Harden Postgres RLS, views, and `SECURITY DEFINER`
+32. Avoid `NOT IN (NULL)`, `BETWEEN`, and nullability traps
+33. Keep predicates SARGable and escape `LIKE` wildcards
+34. Bound every list and page by keyset
+35. Index foreign keys and check prod stats before drops
+36. Keep round trips constant as data grows
+37. Split sibling-collection Cartesian joins
 
 <br />
 
@@ -150,7 +155,8 @@ Stack-specific checklists load on demand based on the dependencies and configs i
 | Databases | Postgres 14–18, MySQL 8+, SQLite |
 | ORMs & query layers | Prisma, Drizzle, Reylo, Kysely, Knex, TypeORM, Sequelize, MikroORM |
 | Drivers | `pg`, `postgres.js`, `mysql2`, `better-sqlite3`, `node:sqlite`, `@libsql/client` |
-| Runtimes & poolers | Node serverless, Cloudflare Workers & Hyperdrive, D1, Neon HTTP, PgBouncer, Next.js caching |
+| Dialect packs | MySQL, SQLite |
+| Runtimes & poolers | Node serverless and Vercel Fluid compute, Bun, Cloudflare Workers & Hyperdrive, D1, Neon HTTP, PgBouncer, Next.js caching |
 
 <br />
 
@@ -160,14 +166,17 @@ Core references and stack packs stay out of context until a task enters that are
 
 | File | Contents |
 | --- | --- |
-| [`skills/database-deslop/SKILL.md`](skills/database-deslop/SKILL.md) | Audit workflow, noise gate, design mode, and all 33 rules |
-| [`skills/database-deslop/references/modeling-and-primitives.md`](skills/database-deslop/references/modeling-and-primitives.md) | Worked SQL patterns for integrity, polymorphism, soft deletes, views, triggers, and RLS |
-| [`skills/database-deslop/references/orm-and-round-trips.md`](skills/database-deslop/references/orm-and-round-trips.md) | ORM and driver audit checklists, concurrency fixes, single-statement SQL, and pooler hygiene |
-| [`skills/database-deslop/references/migrations-and-ddl.md`](skills/database-deslop/references/migrations-and-ddl.md) | Custom SQL migrations, prod-parity dev DBs, non-blocking DDL, backfill ordering, and expand-and-contract |
-| [`skills/database-deslop/references/dialects-and-indexing.md`](skills/database-deslop/references/dialects-and-indexing.md) | Driver-boundary type traps, SARGability, keyset pagination, and read-only diagnostics |
+| [`skills/database-deslop/SKILL.md`](skills/database-deslop/SKILL.md) | Audit workflow, noise gate, design mode, and all 37 rules |
+| [`skills/database-deslop/references/modeling-and-primitives.md`](skills/database-deslop/references/modeling-and-primitives.md) | Invariants, single source of truth, polymorphism, `ON DELETE`, soft deletes, keys, and DB primitives |
+| [`skills/database-deslop/references/migrations-and-ddl.md`](skills/database-deslop/references/migrations-and-ddl.md) | Custom SQL migrations, how each tool wraps transactions, pending DDL review, non-blocking DDL, and prod-parity dev DBs |
+| [`skills/database-deslop/references/access-and-tenancy.md`](skills/database-deslop/references/access-and-tenancy.md) | By-id authorization, tenant identity, filters that widen, raw SQL, composite tenant FKs, and RLS |
+| [`skills/database-deslop/references/transactions-and-concurrency.md`](skills/database-deslop/references/transactions-and-concurrency.md) | Transaction scope, guarded writes, quotas, upserts, retries, queues, side effects, and pools |
+| [`skills/database-deslop/references/dialects-and-indexing.md`](skills/database-deslop/references/dialects-and-indexing.md) | Driver-boundary decoding, SQL traps, SARGability, keyset pagination, and read-only diagnostics |
+| [`skills/database-deslop/references/orm-and-round-trips.md`](skills/database-deslop/references/orm-and-round-trips.md) | N+1, write loops, Cartesian joins, and single-statement SQL replacements |
 | [`skills/database-deslop/references/orm/`](skills/database-deslop/references/orm/) | Per-ORM packs: [`prisma.md`](skills/database-deslop/references/orm/prisma.md), [`drizzle.md`](skills/database-deslop/references/orm/drizzle.md), [`kysely.md`](skills/database-deslop/references/orm/kysely.md), [`knex.md`](skills/database-deslop/references/orm/knex.md), [`typeorm.md`](skills/database-deslop/references/orm/typeorm.md), [`sequelize.md`](skills/database-deslop/references/orm/sequelize.md), [`mikro-orm.md`](skills/database-deslop/references/orm/mikro-orm.md), and [`reylo.md`](skills/database-deslop/references/orm/reylo.md) |
 | [`skills/database-deslop/references/driver/`](skills/database-deslop/references/driver/) | Per-driver packs: [`pg.md`](skills/database-deslop/references/driver/pg.md), [`postgres-js.md`](skills/database-deslop/references/driver/postgres-js.md), [`mysql2.md`](skills/database-deslop/references/driver/mysql2.md), [`better-sqlite3.md`](skills/database-deslop/references/driver/better-sqlite3.md), [`node-sqlite.md`](skills/database-deslop/references/driver/node-sqlite.md), and [`libsql.md`](skills/database-deslop/references/driver/libsql.md) |
-| [`skills/database-deslop/references/runtime/runtimes.md`](skills/database-deslop/references/runtime/runtimes.md) | Serverless pools, Cloudflare Workers & Hyperdrive, D1, Neon HTTP, PgBouncer, and Next.js caching |
+| [`skills/database-deslop/references/dialect/`](skills/database-deslop/references/dialect/) | Dialect packs: [`mysql.md`](skills/database-deslop/references/dialect/mysql.md) and [`sqlite.md`](skills/database-deslop/references/dialect/sqlite.md) |
+| [`skills/database-deslop/references/runtime/runtimes.md`](skills/database-deslop/references/runtime/runtimes.md) | Serverless and Fluid compute pools, Bun, Cloudflare Workers & Hyperdrive, D1, Neon HTTP, PgBouncer, and Next.js caching |
 | [`scripts/validate.mjs`](scripts/validate.mjs) | Zero-dependency repository, link, and guardrail validator |
 | [`tests/sql_fixtures.mjs`](tests/sql_fixtures.mjs) | Executable accept and reject SQL fixtures for Postgres, MySQL, and SQLite |
 

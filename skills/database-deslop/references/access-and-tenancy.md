@@ -77,6 +77,8 @@ An absent filter value should fail the request, not drop the predicate. Every ma
 - **Prisma** treats `undefined` as "omit this filter" unless `strictUndefinedChecks` is on, at every depth. `{ OR: [{ userId }, { parent: { teamId } }] }` with `teamId` undefined becomes `{ parent: {} }`, which matches every row that has a parent.
 - **Drizzle** `.where(undefined)` drops the clause, and `and(undefined, undefined)` returns `undefined`.
 - **Kysely** builders are immutable: a `.where()` whose return value is discarded never applies.
+- **MikroORM** with `ignoreUndefinedInQuery: true` removes `undefined` keys at every depth, on writes too; a helper that compiles the `WHERE` and adds it only when present then updates or deletes the whole table.
+- **Knex** refuses `undefined` but compiles `.where(col, null)` to `IS NULL`.
 - **Home-grown guards** (an extension that rejects `undefined` in `deleteMany`) cover only the operations and depths they inspect, and only on the client that installs them.
 
 Validate required scope inputs into non-optional values before building the query:

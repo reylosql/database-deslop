@@ -37,10 +37,11 @@ Whether a pending migration is atomic, and whether it can run `CREATE INDEX CONC
 | --- | --- | --- |
 | **Prisma `migrate deploy`** | Current engines split each `migration.sql` and run every statement separately, so a migration is **not atomic**: a failure mid-file leaves it half-applied (recover with `prisma migrate resolve`). Older engines sent the file as one simple-protocol script, which is an implicit transaction only when it holds several statements | Works as the only statement in its own migration file |
 | **Drizzle `migrate()`** | One transaction around **all** pending migrations, not one per file (on SQLite, one deferred `BEGIN`, so `PRAGMA foreign_keys` and `journal_mode` lines in a file do nothing) | Fails inside the migrator. Some repos end the transaction mid-file with `COMMIT;` and a statement breakpoint; everything after it is non-atomic and must be idempotent. Otherwise run it as a separate step |
-| **Kysely `Migrator`** | One transaction per migration by default | Disable transactions on the migrator, or run a separate step |
-| **Knex** | One transaction per migration | `export const config = { transaction: false }` |
+| **Kysely `Migrator`** | One transaction around **all** pending migrations on Postgres and MSSQL; none on SQLite and MySQL | Set `disableTransactions`, or run a separate step |
+| **Knex** | One transaction around **all** pending migrations, unless any file opts out, which switches the batch to one per file | `export const config = { transaction: false }` |
+| **Sequelize** (sequelize-cli, umzug) | None: `up()` runs in autocommit unless the file wraps itself in `queryInterface.sequelize.transaction` | Works in any file that doesn't open a transaction |
 | **TypeORM** | `migrationsTransactionMode: 'all'` by default | Set `transaction = false` on the class **and** mode `'each'` or `'none'` |
-| **MikroORM** | One transaction per migration | `isTransactional(): boolean { return false; }` |
+| **MikroORM** 6 | One transaction around **all** pending migrations (`allOrNothing: true`); one per migration with `allOrNothing: false` | `isTransactional(): false`, which runs on another connection outside the batch; keep it alone in its release |
 | **Reylo Migrate** | One transaction per file with its history row; a lock wait is capped at 500 ms and the migration reruns | Generated automatically: indexes build `concurrently` and constraints split into `not valid` + `validate` files; `--blocking` overrides |
 | **dbmate / Goose** | One transaction per file | `-- migrate:no-transaction`, `-- +goose NO TRANSACTION` |
 | **A custom runner** (`migrate.mjs`, upgrade commands) | Read the script: per file or per batch, whether data steps run outside the transaction, whether it sets `lock_timeout`, whether a `catch` maps "already exists" errors (`42P07`, `42710`) to "applied" (silently skipping the rest of the file), and whether two deploys can run it at once (take `pg_advisory_lock` around the sequence) | Whatever the script does |
@@ -176,7 +177,7 @@ Old application releases keep serving while migrations deploy. Never drop a colu
 
 A backfill run at container start (`migrate && start`) is a snapshot: the old release keeps writing until cutover, so a backfill keyed on state the old code still changes needs a re-run after cutover or a guard in the new code.
 
-- **Find:** A pending `DROP COLUMN`, `RENAME COLUMN`, or narrowing `ALTER ... TYPE` whose column the current release still reads.
+- **Find:** A pending `DROP COLUMN`, `RENAME COLUMN`, or narrowing `ALTER ... TYPE` on a column the previous release still reads, including implicitly through an ORM that selects every mapped column (Sequelize, TypeORM entities, Prisma models).
 
 ## 6. Versioned, immutable migrations (#15)
 

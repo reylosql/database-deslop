@@ -61,7 +61,7 @@ create table notifications (
 
 - **Exclusive-arc FKs (#4):**
 
-On MySQL `[MySQL 8.0.16+]`, columns referenced in a `CHECK` constraint **cannot** use referential actions that modify the column (`ON DELETE SET NULL`, `ON UPDATE CASCADE`, `ON UPDATE SET NULL` — error `3823`; `ON DELETE CASCADE` and `ON DELETE RESTRICT` are allowed). When you need `SET NULL` semantics or many parent tables share the association, use `ON DELETE RESTRICT` and update/delete explicitly in a transaction, or invert into a shared parent (`comment_threads`):
+On MySQL `[MySQL 8.0.16+]`, columns referenced in a `CHECK` constraint **cannot** use referential actions that modify the column (`ON DELETE SET NULL`, `ON DELETE SET DEFAULT`, `ON UPDATE CASCADE`, `ON UPDATE SET NULL`, `ON UPDATE SET DEFAULT` — error `3823`; `ON DELETE CASCADE` and `ON DELETE RESTRICT` are allowed). When you need `SET NULL` semantics or many parent tables share the association, use `ON DELETE RESTRICT` and update/delete explicitly in a transaction, or invert into a shared parent (`comment_threads`):
 
 ```sql
 -- MySQL 8.0.16+: exclusive-arc FKs without cascading referential actions on CHECK columns
@@ -83,13 +83,17 @@ create table comments (
 ## 2. Migrations (#13, #14)
 
 - **Online DDL spectrum (`INSTANT` vs. `INPLACE` vs. `COPY`).** Trailing `ADD COLUMN` supports `ALGORITHM=INSTANT` from MySQL 8.0.12+; any-position `ADD COLUMN` and `DROP COLUMN` support `INSTANT` from MySQL 8.0.29+. Adding a `FOREIGN KEY` to an existing table, changing incompatible column types/collations, or removing an `ENUM` member still requires copying or blocking writes.
-- **Pin `ALGORITHM` and `LOCK` on the production statement itself** (e.g., `ALTER TABLE orders ADD INDEX ..., ALGORITHM=INPLACE, LOCK=NONE;`) so MySQL fails loudly instead of silently falling back to a table-locking `COPY`. Never disable `foreign_key_checks` merely to force `INPLACE`.
+- **Pin `ALGORITHM` on the production statement** (`ALTER TABLE orders ADD INDEX ..., ALGORITHM=INPLACE`) so MySQL fails loudly instead of silently falling back to a table-locking `COPY`. Add `LOCK=NONE` only when no supported server is Galera-based: Percona XtraDB Cluster and MariaDB Galera reject `LOCK=NONE` on every in-place `ALTER` (TryGhost/Ghost#33689). Without a `LOCK` clause MySQL takes the weakest lock the algorithm allows. Never disable `foreign_key_checks` merely to force `INPLACE`.
+- **`ALGORITHM=COPY` rebuilds the table and blocks writes throughout.** Check migration helpers for a `COPY` default; a nullable or defaulted `ADD COLUMN` can be `INSTANT` on 8.0.29+.
+- **One ORM column definition can compile to several `ALTER`s** (a column plus its unique index or FK in Knex), each committed separately. A rerun guard that checks only for the column skips the index after a failure between them; put the clauses in one `ALTER`.
 - **Implicit DDL commits.** MySQL commits the active transaction implicitly before and after every DDL statement. A multi-statement migration file that fails on statement 2 leaves statement 1 permanently applied — keep risky DDL statements isolated in separate migrations.
 - **MariaDB syntax hallucinations.** `INSERT ... RETURNING`, `CREATE INDEX IF NOT EXISTS`, and `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` are syntax errors (`1064`) on MySQL 8.0 / 8.4.
 
 ## 3. Concurrency (#24, #26)
 
 MySQL InnoDB defaults to `REPEATABLE READ`. An unindexed `UPDATE` or `DELETE` scans and locks every examined row plus index gaps, and `SELECT ... FOR UPDATE` on missing rows or `INSERT ... ON DUPLICATE KEY UPDATE` take gap locks that frequently deadlock. Index write predicates, retry `1213` around the whole transaction, and inspect lock waits under concurrency.
+
+A deadlock (`1213`) rolls back the **whole** transaction, while a lock-wait timeout (`1205`) rolls back only the statement unless `innodb_rollback_on_timeout` is on. Code that catches a deadlock inside a transaction and continues runs every later statement in autocommit, outside its locks, and its `COMMIT` commits nothing; rethrow database errors from `try/catch` blocks inside transactions.
 
 Under `REPEATABLE READ`, a plain `SELECT COUNT(*)` after your own insert does not see a concurrent uncommitted insert, so insert-then-count does not enforce a cap. Lock the parent row first (`SELECT ... FROM workspaces WHERE id = ? FOR UPDATE`). Append to a JSON array column in SQL (`JSON_ARRAY_APPEND(COALESCE(col, JSON_ARRAY()), '$', CAST(? AS JSON))`) rather than reading and rewriting it in JS. `GET_LOCK()` is a session lock: release it in `finally`, and never rely on it behind a pooler that reassigns sessions.
 

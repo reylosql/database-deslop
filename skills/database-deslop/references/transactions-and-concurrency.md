@@ -148,7 +148,7 @@ on conflict (workspace_id, message_id) do nothing
 returning id;
 ```
 
-- **Find:** `findFirst` / `select … limit 1` followed by `create` / `insert` into the same table; then check the schema **and** the migrations for a unique index on those columns (partial indexes often exist only in SQL).
+- **Find:** a retry or dedupe keyed on a unique violation whose insert is `INSERT OR REPLACE`, `REPLACE INTO`, or an ORM `save` that upserts (the conflict deletes the other row instead of raising), or whose unique constraint some supported adapter or dialect doesn't declare; `findFirst` / `select … limit 1` followed by `create` / `insert` into the same table; then check the schema **and** the migrations for a unique index on those columns (partial indexes often exist only in SQL).
 - **Clear:** A plain index is not a unique index; a unique index that exists only in a raw-SQL migration is.
 
 ## 6. Safe retries and idempotency (#28)
@@ -177,7 +177,7 @@ await db.transaction(async (tx) => {
 });
 ```
 
-**Lock multiple rows in a fixed key order** (`ORDER BY id FOR UPDATE`) so opposing transfers cannot deadlock.
+**Lock multiple rows in a fixed key order** (`ORDER BY id FOR UPDATE`) so opposing transfers cannot deadlock. The same holds for app-level lock managers (Redis locks, advisory-lock helpers): acquire a multi-key set in sorted order or atomically, never in parallel, and release every key taken on **every** failure path. An advisory-lock helper that holds its lock in one transaction while the critical section runs on other connections needs `waiters + 2` connections, so a hot key can exhaust the pool.
 
 - **Find:** Retry wrappers around transactions and their error predicates; idempotency helpers whose "store result" runs after the effect's own commit.
 
@@ -217,13 +217,15 @@ where id = $1
   and attempts = $2; -- the attempts value returned by the claim
 ```
 
-Zero rows updated means the lease was lost: do not write, and treat the side effects as already handed to the new worker. Handlers must be idempotent, because a reclaimed job runs at least once more.
+Zero rows updated means the lease was lost: do not write, and treat the side effects as already handed to the new worker. Handlers must be idempotent, because a reclaimed job runs at least once more. Say what happens to the work the losing writer held: a client that discards unsynced edits when a generation or lease check rejects it loses user data (offline-first and CRDT clients).
+
+A completion that only deletes the row or marks it done needs no fence when any holder finishing means the work ran (at-least-once jobs with idempotent handlers). Fence completions that reschedule, release, or record a result.
 
 Deleting or marking a job done **before** its work succeeds loses it on failure. Mark it after, or move it to a retry state.
 
 The same claim is owed outside SQL queues. Redis streams need a consumer group with `XACK` rather than `XRANGE` then `XDEL`. A cron that can run longer than its schedule interval overlaps itself, so it needs a single-flight lock released in `finally`, or per-entry idempotency. Hosted queues (QStash and the like) need their deduplication id and parallelism set.
 
-- **Find:** A dedupe or claim row inserted before the send with no lease or reclaim, which makes delivery at most once (a run killed by the platform's duration limit loses its claimed slots); `select … where status = 'pending'` followed by a separate update; `update jobs set status = … where id = $1` with no claim predicate; lease TTLs shorter than the handler's worst case; crons with no overlap guard that both scan the same rows; an `ON DELETE SET NULL` or `CASCADE` from another table onto a column a claim, lease, or reset predicate reads.
+- **Find:** A dedupe or claim row inserted before the send with no lease or reclaim, which makes delivery at most once (a run killed by the platform's duration limit loses its claimed slots); `select … where status = 'pending'` followed by a separate update; `update jobs set status = … where id = $1` with no claim predicate; lease TTLs shorter than the handler's worst case; crons with no overlap guard that both scan the same rows; an `ON DELETE SET NULL` or `CASCADE` from another table onto a column a claim, lease, or reset predicate reads; a table-backed lock whose expiry column no acquire path compares with `now()`; a fencing token (generation, epoch) bumped by a background job while a client may be offline.
 
 ## 8. Side effects after the durable write (#30)
 
@@ -243,7 +245,7 @@ Compensating writes that restore a whole-row snapshot after a failed external ca
 
 **Mark a webhook's object done only after the effect it gates.** An invoice marked `completed` before the domain it pays for is provisioned makes the provider's retry skip the work. Claim with a guarded update, run the effect, then mark done.
 
-- **Find:** `fetch(`, `stripe.`, `resend.`, `openai.`, `sendEmail`, webhook senders inside `transaction(` bodies or before the state-changing write; `after(` or enqueue calls inside a transaction; an enqueue of a permission or index rebuild after an update to a visibility, role, or sharing column.
+- **Find:** `fetch(`, `stripe.`, `resend.`, `openai.`, `sendEmail`, webhook senders inside `transaction(` bodies or before the state-changing write; `after(` or enqueue calls inside a transaction; an enqueue of a permission or index rebuild after an update to a visibility, role, or sharing column; an ORM `edit` or `save` of a shared parent row (a tier, plan, workspace, or product) inside a per-user transaction, especially next to an external call, which serializes every user of that parent.
 - **Clear:** A row or advisory lock held across **one bounded** external call as a single-flight mutex: rotating OAuth refresh tokens (two concurrent refreshes invalidate each other) or reconciling against an external system's current state. Require a timeout on the call and a re-check after acquiring the lock; moving such a call after commit breaks it.
 
 ## 9. Pools, errors, and timeouts (#31)

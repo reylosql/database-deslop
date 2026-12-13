@@ -1,6 +1,6 @@
 # Kysely stack pack
 
-*Verified: 2026-12-09 (Kysely 0.27–0.28; Postgres, MySQL, SQLite)*
+*Verified: 2026-12-12 (Kysely 0.27–0.29; Postgres, MySQL, SQLite)*
 
 Load this pack only when the repository uses `kysely`.
 
@@ -33,7 +33,8 @@ await q.execute();
 
 - **Outer `db` inside `trx`:** Inside `db.transaction().execute(async (trx) => ...)`, every query must use `trx`, never outer `db`.
 - **`onConflict(...).doNothing().returning(...)`:** Returns `undefined` via `.executeTakeFirst()` when a conflict occurs; handle the missing row or switch to `.doUpdateSet(...)`.
-- **`Migrator` owns the transaction:** On Postgres, Kysely's `Migrator` runs each migration inside its own transaction by default (unless `disableTransactions` is enabled on the migrator or a separate non-transactional runner is used). Do **not** assume `await db.executeQuery(...)` inside a migration `up(db)` runs outside a transaction — `CREATE INDEX CONCURRENTLY` will fail with `25001` unless transactions are disabled for that migration step.
+- **`Migrator` and transactions:** on dialects with transactional DDL (Postgres, MSSQL), the `Migrator` runs **all** pending migrations in one transaction unless `disableTransactions` is set, so `CREATE INDEX CONCURRENTLY` fails with `25001` inside it. On SQLite and MySQL it uses no transaction at all, and SQLite's migration lock does nothing across processes: run migrations from one process, and keep each migration safe to rerun.
+- **SQLite transactions:** on `SqliteDialect`, `db.transaction()` issues a deferred `begin` (use a raw `begin immediate` for read-then-write units), and an outer-`db` query inside `trx` deadlocks on the dialect's single-connection mutex.
 
 ## 5. Pools and generated types
 

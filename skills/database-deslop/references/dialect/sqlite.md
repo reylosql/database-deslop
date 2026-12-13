@@ -56,7 +56,7 @@ end;
 
 ## 2. Migrations (#13)
 
-- **Table rebuilds and `PRAGMA foreign_keys`.** Altering column types, adding `STRICT`, or modifying constraints generally requires a 12-step table rebuild (SQLite 3.53+ supports altering `NOT NULL` directly). Remember `PRAGMA foreign_keys = OFF` is a **no-op inside an active transaction** — set it *before* `BEGIN`, recreate every index, trigger, and view tied to the table, run `PRAGMA foreign_key_check;` before committing, and **abort/rollback if any row returns** (if `foreign_keys` stayed `ON` during a drop, `ON DELETE CASCADE` deletes child rows silently and `foreign_key_check` will not catch them).
+- **Table rebuilds and `PRAGMA foreign_keys`.** Altering column types, adding `STRICT`, or modifying constraints generally requires a 12-step table rebuild. Remember `PRAGMA foreign_keys = OFF` is a **no-op inside an active transaction** — set it *before* `BEGIN`, recreate every index, trigger, and view tied to the table, run `PRAGMA foreign_key_check;` before committing, and **abort/rollback if any row returns** (if `foreign_keys` stayed `ON` during a drop, `ON DELETE CASCADE` deletes child rows silently and `foreign_key_check` will not catch them).
 
 When the migration runner opens the transaction itself (Drizzle, any batch runner), `PRAGMA foreign_keys = OFF` must be set on the runner's connection before it starts, never in the migration file: inside the transaction it is a no-op, and a rebuild's `DROP TABLE` on a referenced parent fires `ON DELETE CASCADE` on its children.
 
@@ -64,9 +64,9 @@ When the migration runner opens the transaction itself (Drizzle, any batch runne
 
 - **`BEGIN IMMEDIATE` for writes:** under `WAL`, a deferred `BEGIN` that reads first and later writes fails with `SQLITE_BUSY` regardless of `busy_timeout`. Start write transactions with `BEGIN IMMEDIATE` (`db.transaction(fn).immediate()` in `better-sqlite3`).
 - **Synchronous transactions:** `better-sqlite3` and `node:sqlite` transactions are synchronous; an `async` callback commits post-`await` writes outside the transaction.
-- **`INSERT OR REPLACE` deletes then inserts**, firing `ON DELETE CASCADE` on children and resetting omitted columns. Use `INSERT ... ON CONFLICT DO UPDATE`.
+- **`INSERT OR REPLACE` deletes then inserts**, firing `ON DELETE CASCADE` on children and resetting omitted columns. It also resolves a conflict on **any** unique index by deleting the other row, so a check-then-insert retried on a unique violation never sees one, and a concurrent writer's row vanishes. Use a plain `INSERT`, or `INSERT ... ON CONFLICT DO UPDATE`.
 - **Pragmas:** `journal_mode = WAL` persists on the file; `foreign_keys` and `busy_timeout` are per connection. `better-sqlite3` 13+ and `node:sqlite` enable `foreign_keys = 1` by default.
-- **Stateless HTTP (D1, libSQL over HTTP):** no interactive transactions; use `batch()`.
+- **Over HTTP:** D1 has no interactive transactions; use `batch()`. libSQL over HTTP has them, but each holds a server-side stream across round trips, so prefer one `batch([...], "write")` when no JS branching sits between statements.
 - **App-owned queues:** with one writer, `UPDATE jobs SET status = 'processing', claimed_at = ? WHERE status = 'pending' AND id IN (...) RETURNING` is an atomic claim. Fence every later write and the stale-lease reset on the same predicate (`WHERE id = ? AND status = 'processing' AND claimed_at = ?`), and never key a lease on a column an FK action can null.
 
 ## 4. Queries (#32)

@@ -14,7 +14,7 @@ Read the configuration before auditing the code, because several settings alter 
 
 ## 2. Entity managers (#23)
 
-MikroORM 5 and later refuse direct calls on the root `orm.em` unless `allowGlobalContext: true` is set, expecting `RequestContext.create(orm.em, ...)` to give each request a forked `EntityManager`. In production, `allowGlobalContext: true` shares one identity map across concurrent requests, so tracked entities and flushes leak from one request into another.
+MikroORM 5 and later refuse direct calls on the root `orm.em` unless `allowGlobalContext: true` is set. Use `RequestContext.create(orm.em, ...)` to give each request a forked `EntityManager`. In production, `allowGlobalContext: true` shares one identity map across concurrent requests, so tracked entities and flushes leak between them.
 
 Inside `em.transactional(async (txEm) => ...)`, run all calls through `txEm` so they stay inside the transaction.
 
@@ -29,6 +29,6 @@ Neither `@Property({ version: true })` nor `concurrencyCheck: true` catches a st
 
 On a production boot path, `orm.schema.updateSchema()` alters the schema from entity definitions on every start.
 
-MikroORM's migrator wraps all pending migrations in one transaction by default (`allOrNothing: true`), while `allOrNothing: false` uses one transaction per migration. A migration whose `isTransactional()` returns `false` runs on another connection outside the batch transaction, so ship a `CONCURRENTLY` migration alone in its release or set `allOrNothing: false`. Because the migrator takes no lock, two deploys starting together can both apply the same migrations.
+MikroORM's migrator wraps all pending migrations in one transaction by default (`allOrNothing: true`), while `allOrNothing: false` uses one transaction per migration. A migration whose `isTransactional()` returns `false` runs on a separate connection outside the batch transaction. Ship a `CONCURRENTLY` migration alone in its release, or set `allOrNothing: false`. The migrator takes no lock, so two deploys starting together can both apply the same migrations.
 
 Declare constraints in the entities where MikroORM supports them: `@Check(...)` for a `CHECK`, and `@Property({ generated: ... })` for a generated column. In a repository that forbids hand-written migrations, entities are the only route (#12).

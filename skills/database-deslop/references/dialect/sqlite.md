@@ -6,17 +6,17 @@ Load this pack when the repository runs on SQLite, D1 or libSQL. It holds the SQ
 
 ## 1. Modeling (#2, #3, #4, #10, #11)
 
-SQLite's type affinity lets `'abc'` into an `INTEGER` column. Declare hand-written tables `STRICT` to enforce column types, though `STRICT` allows only `INT`, `INTEGER`, `REAL`, `TEXT`, `BLOB`, and `ANY`, so it refuses the `BOOLEAN`, `DATETIME`, `VARCHAR`, and `NUMERIC` types Prisma emits. Model a boolean as `INTEGER NOT NULL CHECK (active IN (0, 1))`.
+SQLite's type affinity lets `'abc'` into an `INTEGER` column. Declare hand-written tables `STRICT` to enforce column types. Because `STRICT` allows only `INT`, `INTEGER`, `REAL`, `TEXT`, `BLOB`, and `ANY`, it refuses the `BOOLEAN`, `DATETIME`, `VARCHAR`, and `NUMERIC` types Prisma emits. Model a boolean as `INTEGER NOT NULL CHECK (active IN (0, 1))`.
 
 Store instants as ISO-8601 UTC `TEXT`, or as epochs whose unit is in the column name (`*_s`, `*_ms`). Because `new Date(...)` expects milliseconds, seconds passed to `new Date(sec)` land in 1970.
 
-Partial indexes work as they do on Postgres, such as `WHERE archived_at IS NULL`.
+Partial indexes work as they do on Postgres (`WHERE archived_at IS NULL`).
 
 Without ICU, which `better-sqlite3`, `node:sqlite`, and D1 all lack, `lower()`, `upper()`, `LIKE`, and `COLLATE NOCASE` fold only A to Z. Comparing JavaScript's `toLowerCase()` against SQLite's `lower()` disagrees on `É`, `Ü`, and Cyrillic, so lookups miss and case-insensitive unique indexes admit near-duplicates. Normalize text in one place, either in JavaScript before the write or in SQL, but not both.
 
 ### JSON variants
 
-In SQLite JSON expressions, a missing key reads as `NULL`, and a `CHECK` that evaluates to `NULL` passes, so a variant `CHECK` must be null-safe. Refusing arbitrary extra keys requires a trigger or validation where the data enters, though a `CHECK` constraint can require each variant's keys and reject the other variants' keys:
+In SQLite JSON expressions, a missing key reads as `NULL`, and a `CHECK` that evaluates to `NULL` passes, so a variant `CHECK` must be null-safe. Refusing arbitrary extra keys requires a trigger or validation where the data enters. A `CHECK` constraint can still require each variant's keys and reject the other variants' keys:
 
 ```sql
 -- SQLite: null-safe required-fields + cross-variant exclusion check
@@ -76,9 +76,9 @@ Avoid `INSERT OR REPLACE`, which deletes the conflicting row and then inserts a 
 
 SQLite stores `journal_mode = WAL` in the database file, whereas `foreign_keys` and `busy_timeout` are set per connection. Both `better-sqlite3` 13 and later and `node:sqlite` open connections with `foreign_keys = 1`.
 
-D1 has no interactive transactions, so use `batch()`. Although libSQL over HTTP supports interactive transactions, each one holds a stream open on the server across round trips, so prefer a single `batch([...], "write")` when no JavaScript decision sits between the statements.
+D1 has no interactive transactions, so use `batch()`. Over HTTP, libSQL supports interactive transactions, but each holds a stream open on the server across round trips. Prefer a single `batch([...], "write")` when no JavaScript decision sits between the statements.
 
-With a single writer, `UPDATE jobs SET status = 'processing', claimed_at = ? WHERE status = 'pending' AND id IN (...) RETURNING` claims jobs atomically. Fence every later write and stale-lease reset on the same predicate (`WHERE id = ? AND status = 'processing' AND claimed_at = ?`), and never key a lease on a column a foreign-key action can set to `NULL`, because the action can clear the column out from under the lease.
+With a single writer, `UPDATE jobs SET status = 'processing', claimed_at = ? WHERE status = 'pending' AND id IN (...) RETURNING` claims jobs atomically. Fence every later write and stale-lease reset on the same predicate (`WHERE id = ? AND status = 'processing' AND claimed_at = ?`). Never key a lease on a column a foreign-key action can set to `NULL`, because the action can clear the column out from under the lease.
 
 ## 4. Queries (#32)
 

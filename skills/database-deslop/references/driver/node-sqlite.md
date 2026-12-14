@@ -10,7 +10,7 @@ Connections open with `foreign_keys = 1` by default, but the busy timeout is 0, 
 
 ## 2. 64-bit integers (#7)
 
-Unlike `better-sqlite3`, which rounds silently, `node:sqlite` throws a `RangeError` when reading an `INTEGER` outside `±(2^53 - 1)`. Avoid that by passing `readBigInts: true` to `new DatabaseSync(path, { readBigInts: true })` or setting `stmt.setReadBigInts(true)`. The `lastInsertRowid` from `run()` needs the same setting wherever rowids can pass `2^53`, because depending on the Node version it otherwise rounds or throws after the statement has already run.
+Unlike `better-sqlite3`, which rounds silently, `node:sqlite` throws a `RangeError` when reading an `INTEGER` outside `±(2^53 - 1)`. Avoid that by passing `readBigInts: true` to `new DatabaseSync(path, { readBigInts: true })` or setting `stmt.setReadBigInts(true)`. The `lastInsertRowid` from `run()` needs the same setting wherever rowids can pass `2^53`. Depending on the Node version, it otherwise rounds or throws after the statement has already run.
 
 ## 3. Transactions (#23, #24)
 
@@ -18,6 +18,6 @@ Since `DatabaseSync` has no transaction helper, write transactions explicitly wi
 
 ## 4. Raw SQL (#20)
 
-Passing a template string or concatenated SQL to `db.prepare(sql)` puts its input directly into the statement; bind values with `?` or named parameters instead.
+Passing a template string or concatenated SQL to `db.prepare(sql)` puts its input directly into the statement. Bind values with `?` or named parameters instead.
 
 - **Find:** `prepare(` with a template literal, and `await` between `exec("BEGIN` and `exec("COMMIT`.

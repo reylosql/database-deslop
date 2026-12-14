@@ -1,6 +1,6 @@
 # Migrations, DDL Safety & Dev/CI Parity
 
-A migration can be valid SQL and still take a site down if it holds a lock too long or drops a column that running code still reads. The examples below use Postgres; MySQL and SQLite traps are in [dialect/mysql.md](dialect/mysql.md) and [dialect/sqlite.md](dialect/sqlite.md). For Rails, the [`strong_migrations`](https://github.com/ankane/strong_migrations) README and GitLab's ["Avoiding downtime in migrations"](https://docs.gitlab.com/development/database/avoiding_downtime_in_migrations/) cover the same ground and are worth reading in full.
+A migration can be valid SQL and still take a site down if it holds a lock too long or drops a column that running code still reads. The examples below use Postgres. MySQL and SQLite traps are in [dialect/mysql.md](dialect/mysql.md) and [dialect/sqlite.md](dialect/sqlite.md). For Rails, the [`strong_migrations`](https://github.com/ankane/strong_migrations) README and GitLab's ["Avoiding downtime in migrations"](https://docs.gitlab.com/development/database/avoiding_downtime_in_migrations/) cover the same ground and are worth reading in full.
 
 ## Contents
 
@@ -26,7 +26,7 @@ ORM schema languages (`schema.prisma`, Drizzle's `schema.ts`, and TypeORM entiti
 | **MikroORM** | `@Check(...)`, or `this.addSql(...)` in a migration | `@Property({ generated: ... })` | `this.addSql(...)` in a migration |
 | **SQL-first** (Reylo Migrate, Atlas, dbmate, Goose, plain `.sql`) | SQL | SQL | SQL |
 
-Running `db pull` won't drop objects from a live database. A later schema push, generated migration, or test database rebuilt from the schema file, however, will silently leave out anything that exists only in SQL. Check the diff of every generated migration before applying it.
+Running `db pull` won't drop objects from a live database. But a later schema push, generated migration, or test database rebuilt from the schema file will silently leave out anything that exists only in SQL. Check the diff of every generated migration before applying it.
 
 - **Find:** a diff that adds a status, amount, or range column with no `CHECK`; a soft-delete column beside a plain unique constraint; a comment like `// must be one of` on a column the schema language can't constrain.
 
@@ -47,7 +47,7 @@ Whether a pending migration runs atomically, and whether it allows `CREATE INDEX
 | **dbmate / Goose** | One transaction per file | `-- migrate:up transaction:false` in dbmate, `-- +goose NO TRANSACTION` in Goose |
 | **A custom runner** | Read the script (see below) | Whatever the script does |
 
-Current versions of Prisma split `migration.sql` into separate statements and execute them individually. If a statement fails partway through, earlier statements stay applied, and you have to recover with `prisma migrate resolve`. Older versions send the whole file as a single simple-protocol script, and current versions fall back to that whenever Prisma's SQL parser can't read a file. When a simple-protocol script holds multiple statements, Postgres runs it as an implicit transaction.
+Current versions of Prisma split `migration.sql` into separate statements and execute them individually. If a statement fails partway through, the earlier ones stay applied and you recover with `prisma migrate resolve`. Older versions send the whole file as a single simple-protocol script, and current versions fall back to that whenever Prisma's SQL parser can't read a file. When a simple-protocol script holds multiple statements, Postgres runs it as an implicit transaction.
 
 On SQLite, Drizzle's migrator opens a deferred `BEGIN` for the batch. Because a transaction is already open, `PRAGMA foreign_keys` inside a migration has no effect, and `PRAGMA journal_mode = wal` fails the batch.
 
@@ -62,22 +62,22 @@ Many repositories generate migrations with `drizzle-kit` or `prisma` but apply t
 
 ## 3. Reviewing pending DDL (#13)
 
-Start by determining which migrations are pending, and state which method you used. With database access, compare the migration files against the migration table (`_prisma_migrations`, `__drizzle_migrations`, `kysely_migration`, or `supabase_migrations.schema_migrations`). Migrations applied by hand from a SQL editor or another tool before merge may be recorded under a different version or missing from the table altogether. Watch for filenames dated in the future too, because they reorder every migration after them.
+First decide which migrations are pending, and state which method you used. With database access, compare the migration files against the migration table (`_prisma_migrations`, `__drizzle_migrations`, `kysely_migration`, or `supabase_migrations.schema_migrations`). Migrations applied by hand from a SQL editor or another tool before merge may be recorded under a different version or missing from the table altogether. Watch for filenames dated in the future too, because they reorder every migration after them.
 
 Without database access, treat files added by a diff as pending, and assume anything already on a deploy-on-merge branch has been applied. Some setups don't fit a plain pending-files list:
 
 - A PR that is already merged, or whose migrations were applied by hand before merge, is judged as of the PR, with any fixes going into new migrations.
 - Self-hosted apps and release trains still have installs that haven't run older merged migrations. Judge those migrations as pending, and put fixes in the migration helpers or in a later repair migration.
-- Bespoke runner steps (like an upgrade command or a per-tenant step) and library startup DDL (like an `init()` that creates tables) are migrations too. Check that each step is guarded and that two processes starting at once can't both run a non-idempotent step.
+- Bespoke runner steps and library startup DDL count as migrations too, including upgrade commands, per-tenant steps, and an `init()` that creates tables. Check that each step is guarded and that two processes starting at once can't both run a non-idempotent step.
 - When a repository has no migration files, as with PlanetScale's deploy requests, review the DDL in the deploy request and record its id, or note that the repository can't show it.
 
-Once you know which migrations are pending, read their SQL. Diff tools often turn a rename into `DROP COLUMN` and `ADD COLUMN`, especially when the type or nullability changes at the same time, which destroys the column's data. Rewrite that as `ALTER TABLE ... RENAME COLUMN old TO new`.
+Once you know which migrations are pending, read their SQL. Diff tools often turn a rename into `DROP COLUMN` and `ADD COLUMN`, especially when the type or nullability changes at the same time. That destroys the column's data. Rewrite it as `ALTER TABLE ... RENAME COLUMN old TO new`.
 
 Narrowing a type can lose data without raising an error. For example, converting `timestamptz` to `date`, or `numeric(10,2)` to `numeric(10,0)`, drops precision silently. Narrowing `bigint` to `integer` does raise an error on out-of-range rows, though that fails the deploy halfway through.
 
-Several `ALTER TABLE` changes rewrite the entire table under an `ACCESS EXCLUSIVE` lock. These include incompatible type changes like `integer` to `bigint`, volatile defaults on columns with existing rows, changing `timestamp(3)` to `timestamptz(3)`, and adding a `STORED` generated column. For a `STORED` generated column, use a `VIRTUAL` one on Postgres 18 if it doesn't need an index, or expand and contract.
+Several `ALTER TABLE` changes rewrite the entire table under an `ACCESS EXCLUSIVE` lock. These include incompatible type changes such as `integer` to `bigint`, volatile defaults on columns with existing rows, `timestamp(3)` to `timestamptz(3)`, and adding a `STORED` generated column. For a `STORED` generated column, use a `VIRTUAL` one on Postgres 18 if it doesn't need an index, or expand and contract.
 
-Converting `timestamp` to plain `timestamptz` or `timestamptz(6)` skips the table rewrite when the session's `TimeZone` is UTC, though `timestamptz(3)` still forces one. The stored values must actually be UTC for that conversion to be right. Even without a table rewrite, Postgres rebuilds indexes on the column under an `ACCESS EXCLUSIVE` lock, so set both `lock_timeout` and the time zone in the transaction:
+Converting `timestamp` to plain `timestamptz` or `timestamptz(6)` skips the table rewrite when the session's `TimeZone` is UTC. Converting to `timestamptz(3)` still forces a rewrite. The stored values must actually be UTC for that conversion to be right. Even without a table rewrite, Postgres rebuilds indexes on the column under an `ACCESS EXCLUSIVE` lock, so set both `lock_timeout` and the time zone in the transaction:
 
 ```sql
 begin;
@@ -117,7 +117,7 @@ Postgres can't partition an existing table in place. Plan a copy and cutover rat
   - `alter type ... add value` followed by a use of the new value in the same file
   - a pending backfill that breaks the rules in [Backfills](#backfills)
 
-You don't need to re-audit migrations that have already been applied, though you should still report broken state they left behind. Flag an `INVALID` index from a failed concurrent build (`select indexrelid::regclass from pg_index where not indisvalid`) or a `NOT VALID` constraint that was never validated (`select conname from pg_constraint where not convalidated`) as a lead.
+You don't need to re-audit migrations that have already been applied. Broken state they left behind still counts. Report an `INVALID` index from a failed concurrent build (`select indexrelid::regclass from pg_index where not indisvalid`) or a `NOT VALID` constraint that was never validated (`select conname from pg_constraint where not convalidated`) as a lead.
 
 ## 4. DDL on live Postgres tables (#14)
 
@@ -169,7 +169,7 @@ To tighten a constraint on a large table in use:
 1. Deploy writers that no longer produce rows violating the constraint.
 2. Repair what those queries find in committed batches outside the DDL transaction. Fix each row from data that establishes what the value should be; if nothing does, ask whoever owns the data rather than writing a zero or a made-up amount.
 3. Add the constraint as `NOT VALID` with a short `lock_timeout`.
-4. Run the violation query again and repair any rows written before step 3. Until a bad row is repaired, a `CHECK` makes any update to it fail, even when the update doesn't touch the checked column. A `NOT VALID` foreign key, however, isn't checked again on updates to other columns.
+4. Run the violation query again and repair any rows written before step 3. Until a bad row is repaired, a `CHECK` makes any update to it fail, even when the update doesn't touch the checked column. A `NOT VALID` foreign key isn't checked again on updates to other columns.
 5. Run `VALIDATE CONSTRAINT`.
 
 Step 3 runs in the first migration, registering the constraint without scanning the table:
@@ -198,7 +198,7 @@ Adding `NOT NULL` directly scans the whole table under an `ACCESS EXCLUSIVE` loc
 
 ### Lock queues
 
-When an `ALTER TABLE` waits behind a long query, every later query that conflicts with it queues behind the `ALTER`, stalling traffic before the statement has even started. Set `lock_timeout` on any blocking DDL using `SET LOCAL lock_timeout = '2s'` inside `BEGIN ... COMMIT`, and retry when it times out. Don't run `SET LOCAL` in autocommit mode, because it expires before the `ALTER` runs.
+When an `ALTER TABLE` waits behind a long query, every later query that conflicts with it queues behind the `ALTER`. Traffic stalls before the statement has even started. Set `lock_timeout` on any blocking DDL using `SET LOCAL lock_timeout = '2s'` inside `BEGIN ... COMMIT`, and retry when it times out. Don't run `SET LOCAL` in autocommit mode, because it expires before the `ALTER` runs.
 
 Alter only one large active table per transaction. Taking strong locks on several busy tables in a single transaction can deadlock against queries that touch them in the opposite order.
 
@@ -206,7 +206,7 @@ Alter only one large active table per transaction. Taking strong locks on severa
 
 ## 5. Expand and contract (#14)
 
-The previous release keeps serving traffic while a migration deploys. Don't drop a column, narrow a type, or tighten a constraint while running containers still read or write the old schema. For example, a wiki app dropped a column in the same release that stopped reading it. Its ORM names every model attribute in every query, so queries from the previous release all failed against the new schema during the rolling deploy.
+The previous release keeps serving traffic while a migration deploys. Don't drop a column, narrow a type, or tighten a constraint while running containers still read or write the old schema. A wiki app dropped a column in the same release that stopped reading it. Its ORM names every model attribute in every query, so queries from the previous release all failed against the new schema during the rolling deploy.
 
 To retype or replace a column in use:
 
@@ -230,7 +230,7 @@ Backfills should follow step 4: small committed batches outside any DDL transact
 
 A backfill run at container start (`migrate && start`) captures only a snapshot while the old release is still serving. In a client-contracts app, a migration added a gate blocking work until a statement of work (SOW) was executed and ran its backfill when the new container started. Contracts that the old code moved into progress during that window missed the backfill and were blocked after cutover until an admin granted an exception. When a backfill is keyed on state the old code still changes, re-run it after cutover, or guard against missed rows in the new code.
 
-Backfills often restate rules from application code, and any mismatch writes the wrong state once with nothing left to correct it. That same migration backfilled a waiver onto in-progress contracts with no executed SOW, and its test for "executed" required the current, unsuperseded version to be executed. The application, though, counted a contract as covered if any SOW version had ever been executed. A contract with a signed first version and an amendment out for signature got a permanent waiver it didn't need. Its page never showed it, because "amending" outranked "waived" in the display logic. Compare a backfill's `WHERE` clause against the code it mirrors.
+Backfills often restate rules from application code, and any mismatch writes the wrong state once with nothing left to correct it. That same migration backfilled a waiver onto in-progress contracts with no executed SOW, and its test for "executed" required the current, unsuperseded version to be executed. But the application counted a contract as covered if any SOW version had ever been executed. A contract with a signed first version and an amendment out for signature got a permanent waiver it didn't need. Its page never showed it, because "amending" outranked "waived" in the display logic. Compare a backfill's `WHERE` clause against the code it mirrors.
 
 When a migration adds a record that a state implies, rows already in that state need one too, since they won't pass through the code that creates it again. That same migration filed each executed SOW as a document from the handler that runs when a signature completes. Versions executed before the deploy were never filed, so their contract pages said no one but the account owner had signed. Backfill rows already in that state, or give them another way to get the record.
 
@@ -253,11 +253,11 @@ Resetting a CI database is normal, so checking a `CI` variable is the wrong gate
 
 ## 7. Testing against production's engine (#16)
 
-A test database that differs from production lets dialect bugs, missing constraints, and locking regressions through. SQLite in tests behaves differently from Postgres or MySQL in production across type enforcement, null handling, locking, transactional DDL, and syntax. Major versions of the same engine can differ too (for example, Postgres 14 locally against Postgres 18 in production).
+A test database that differs from production lets dialect bugs, missing constraints, and locking regressions through. SQLite in tests behaves differently from Postgres or MySQL in production across type enforcement, null handling, locking, transactional DDL, and syntax. Major versions of the same engine can differ too, such as Postgres 14 locally against Postgres 18 in production.
 
 Match the rest of the database environment as well: the extensions (`pg_jsonschema`, `pg_trgm`, `btree_gist`, `pgcrypto`), collation, `TimeZone`, MySQL's `sql_mode`, and the non-superuser role that RLS runs under. For index and locking work, don't judge query plans or lock times on a 10-row seed; keep a realistic seed or a sanitized copy instead.
 
 Replaying migrations on an empty database catches syntax errors, but it tells you nothing about what pending DDL does to existing rows. Test the upgrade itself: load the previous schema with legacy rows, run the pending migrations, and check both a write each invariant should accept and one it should reject. Dry-run on database branches or a staging copy when they exist, and keep unmasked production personal data out of CI runs for untrusted PRs.
 
 - **Find:** `sqlite` or `:memory:` in the test config of a Postgres or MySQL app; a CI database image older than production's major version; extensions that production migrations create but the CI image lacks; mocked clients in tests of code that handles `23505`, `P2002`, or `ER_DUP_ENTRY`.
-- **Clear:** A unit-test tier on a mocked database is fine beside an integration tier on a real engine. It's a defect only when constraint-dependent logic, like turning a unique violation into a 409 or rejecting bad input with a `CHECK`, is tested solely against a mock that doesn't enforce it.
+- **Clear:** A unit-test tier on a mocked database is fine beside an integration tier on a real engine. It's a defect only when logic that depends on a constraint is tested solely against a mock that doesn't enforce it. For example, code that turns a unique violation into a 409 or relies on a `CHECK` to reject bad input needs a test against a real engine.

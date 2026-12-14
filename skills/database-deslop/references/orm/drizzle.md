@@ -19,7 +19,7 @@ Validate the values that scope a query before building it. For dynamic filters, 
 
 ## 2. Types that enforce nothing (#1, #7, #20)
 
-Both `$type<T>()` and `` sql<T>`...` `` are TypeScript casts that add no database constraint and don't convert what the driver returns. On `pg`, for example, `` sql<number>`count(*)` `` returns the string `"42"`, so `row.count + 1` evaluates to `"421"`. Cast in SQL with `` sql<number>`count(*)::int` `` or chain `.mapWith(Number)`. A `$type<>()` on a JSON column that already has a `CHECK`, or whose shape no code branches on, is a lead at most.
+Both `$type<T>()` and `` sql<T>`...` `` are TypeScript-only casts. They add no constraint and don't convert what the driver returns. On `pg`, `` sql<number>`count(*)` `` returns the string `"42"`, so `row.count + 1` is `"421"`. Cast in SQL with `` sql<number>`count(*)::int` `` or chain `.mapWith(Number)`. A `$type<>()` on a JSON column that already has a `CHECK`, or whose shape no code branches on, is a lead at most.
 
 Unlike tagged templates, `sql.raw(input)` puts its argument into the SQL verbatim. For a dynamic identifier, pick the name from a fixed list and pass it to `sql.identifier(name)`.
 
@@ -46,7 +46,7 @@ Many repositories use `drizzle-kit` only for `generate` and apply the SQL with a
 
 Drizzle's `migrate()` wraps all pending migrations in a single transaction rather than one per file, on Postgres and with a deferred `BEGIN` in the synchronous SQLite migrator. A failure rolls back the entire batch. Because `migrate()` takes no lock, two deploys starting together can both apply the same pending files.
 
-Because the batch runs in a transaction, Postgres refuses `CREATE INDEX CONCURRENTLY` inside `migrate()`. Some repositories end the transaction partway through a file with `COMMIT;` and `--> statement-breakpoint`, though everything after that line runs outside any transaction and must be safe to run twice even if a failed build left an `INVALID` index behind. Otherwise, run concurrent builds as a separate step.
+Because the batch runs in a transaction, Postgres refuses `CREATE INDEX CONCURRENTLY` inside `migrate()`. Some repositories end the transaction partway through a file with `COMMIT;` and `--> statement-breakpoint`. Everything after that line runs outside any transaction, so it must be safe to run twice even if a failed build left an `INVALID` index behind. Otherwise, run concurrent builds as a separate step.
 
 When a column or table is renamed, `drizzle-kit generate` asks whether the change is a rename or a drop and create. Check the generated SQL for a `DROP COLUMN` and `ADD COLUMN` pair that would drop the column's data.
 

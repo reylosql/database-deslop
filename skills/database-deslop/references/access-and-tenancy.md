@@ -14,7 +14,7 @@ Application authorization holds only when queries carry the session's user or te
 
 ## 1. By-id authorization (#17)
 
-Any id arriving in a request path, body, or tRPC input is under the caller's control. Scope queries using that id to the active session, and authorize any tenant id the caller supplies before filtering by it:
+Any id arriving in a request path, body, or tRPC input is under the caller's control. Scope queries using it to the active session. Authorize any tenant id the caller supplies before filtering by it:
 
 ```ts
 // Bad: any signed-in user can pass another team's credential id and team id
@@ -41,13 +41,13 @@ returning id;
 
 Caching a properly scoped query still leaks across tenants if the cache key leaves out the tenant id, serving one tenant's cached rows to another ([runtime/runtimes.md](runtime/runtimes.md)).
 
-Rows keyed by a device credential, like a push token, belong to whoever is currently signed in on that device. A reminders app kept push tokens keyed to the user who registered them. After someone else signed in on a shared phone, the previous user's reminders still went to that phone. Move the row when a different user registers the same credential, delete it at sign-out, and do not rely on the app's own state for whether notifications are on.
+Rows keyed by a device credential belong to whoever is currently signed in on that device. A reminders app kept push tokens keyed to the user who registered them. After someone else signed in on a shared phone, the previous user's reminders still went to that phone. Move the row when a different user registers the same credential, delete it at sign-out, and do not rely on the app's own state for whether notifications are on.
 
 - **Find:**
   - `where: { id`, `where id = $`, and `.where(eq(x.id, …))` in updates and deletes
   - fields naming a tenant (`teamId`, `orgId`, `workspaceId`, `accountId`) in input schemas
   - `unique (endpoint)` or `unique (token)` beside an owner column on a table the sign-out path never touches
-- **Clear:** An ownership check on the same id earlier in the handler, such as a scoped read; framework middleware that authorizes that id, like a tRPC `.use`, a Nest guard, or a route loader; and ids derived on the server from an already authorized parent. Read the middleware before reporting anything.
+- **Clear:** An earlier ownership check on the same id in the handler, such as a scoped read; framework middleware that authorizes that id, like a tRPC `.use`, a Nest guard, or a route loader; and ids derived on the server from an already authorized parent. Read the middleware before reporting anything.
 
 ## 2. Tenant identity (#18)
 
@@ -80,10 +80,10 @@ If any value that scopes a query is missing, the query should fail. Each TypeScr
 - Prisma treats `undefined` as "no filter" unless `strictUndefinedChecks` is on. With `teamId` undefined, `findFirst({ where: { id, teamId } })` matches by `id` alone, and `updateMany({ where: { teamId } })` updates the whole table. Relation filters are harder to predict: in `{ OR: [{ userId }, { parent: { is: { teamId } } }] }`, the second branch matches every row that has a parent, while the shorthand `{ parent: { teamId } }` disappears from the `OR`. When unsure, turn on query logging (`log: ["query"]`) and read the SQL.
 - Drizzle ignores `.where(undefined)`, and `and(undefined, undefined)` itself returns `undefined`.
 - MikroORM strips `undefined` keys at any depth when `ignoreUndefinedInQuery: true` is set, in updates and deletes too. A helper that adds a `WHERE` clause only when filters remain ends up modifying the whole table.
-- Kysely does not drop `undefined` values, though its builders are immutable. Discarding the return value of `.where()` drops the filter just as quietly.
-- Knex rejects `undefined` outright, though `.where(col, null)` compiles to `IS NULL`.
+- Kysely does not drop `undefined` values. Its builders are immutable, so discarding the return value of `.where()` drops the filter just as quietly.
+- Knex rejects `undefined` outright. Its catch is that `.where(col, null)` compiles to `IS NULL`.
 
-Custom guards, like an extension refusing `undefined` in `deleteMany`, cover only the operations and nesting they check and only on clients that load them. Parsing scoping values before building the query catches missing inputs up front because validation throws:
+Custom guards, such as an extension that refuses `undefined` in `deleteMany`, cover only the operations and nesting they check, and only on clients that load them. Parse scoping values before building the query so missing inputs throw:
 
 ```ts
 const teamId = z.number().parse(input.teamId);
@@ -144,16 +144,16 @@ create table tasks (
 );
 ```
 
-If `project_id` is nullable, a plain `ON DELETE SET NULL` on `(tenant_id, project_id)` tries to clear `tenant_id` too and fails its `NOT NULL` constraint. On Postgres 15 and later, scope the action to the nullable column with `ON DELETE SET NULL (project_id)`. Elsewhere, choose `RESTRICT` or `CASCADE` deliberately.
+If `project_id` is nullable, a plain `ON DELETE SET NULL` on `(tenant_id, project_id)` tries to clear `tenant_id` too and fails its `NOT NULL` constraint. On Postgres 15 and later, use `ON DELETE SET NULL (project_id)`. Elsewhere, choose `RESTRICT` or `CASCADE` deliberately.
 
-Composite foreign keys enforce per-user ownership as well, for instance `foreign key (session_id, user_id) references chat_sessions (id, user_id)`.
+Composite foreign keys enforce per-user ownership as well, as in `foreign key (session_id, user_id) references chat_sessions (id, user_id)`.
 
 - **Find:** child tables with `tenant_id` (or `account_id`, or `org_id`) whose foreign key to the parent leaves it out, and join tables between two tenant-scoped parents with no tenant column. Queries filtering joined rows by tenant "as defense in depth" are a usual sign.
-- **Clear:** A reference kept deliberately as a snapshot that must survive a transfer, like a billing record preserving the account that paid. Rule 2's exception for snapshots covers it.
+- **Clear:** A billing record that deliberately keeps the account that paid, or any other snapshot reference meant to survive a transfer, is covered by Rule 2's snapshot exception.
 
 ## 6. Postgres RLS (#22)
 
-Audit this section only where the schema turns RLS on; see the PostgreSQL manual's ["Row Security Policies"](https://www.postgresql.org/docs/current/ddl-rowsecurity.html) for how policies combine and when they apply. Setting the tenant per transaction with `SET LOCAL` prevents state from leaking across pooled connections, though it is not authenticated identity. Trusted server code still has to set it in each transaction while connecting as a role that is neither a superuser nor `BYPASSRLS`. Check these requirements on protected tables:
+Audit this section only where the schema turns RLS on; see the PostgreSQL manual's ["Row Security Policies"](https://www.postgresql.org/docs/current/ddl-rowsecurity.html) for how policies combine and when they apply. Setting the tenant per transaction with `SET LOCAL` keeps it from leaking across pooled connections, but it is not authenticated identity. Trusted server code still has to set it in each transaction while connecting as a role that is neither a superuser nor `BYPASSRLS`. Check these requirements on protected tables:
 
 1. Enable both `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`. Table owners bypass RLS unless `FORCE` is set, and most ORM setups connect as the owner.
 2. Make sure no policy lets a row leave its tenant. A `FOR ALL` or `FOR UPDATE` policy with only `USING` reuses that check for new rows, which is safe. A `WITH CHECK` looser than `USING`, or an `INSERT` or `UPDATE` policy whose `WITH CHECK` omits the tenant, lets a writer move a row to another tenant. Because permissive policies combine with `OR`, any single policy that passes admits the row.
@@ -195,9 +195,9 @@ commit;
 
 ### Supabase and PostgREST
 
-Under Supabase's Data API, policies read identity from `(select auth.uid())` rather than `SET LOCAL`, and each policy should name its role (such as `to authenticated`). Adding `FORCE ROW LEVEL SECURITY` does not help here. The API roles `anon` and `authenticated` do not own the tables, while `service_role` bypasses RLS by design. Check which code paths use the service-role client instead.
+Under Supabase's Data API, policies read identity from `(select auth.uid())` rather than `SET LOCAL`, and each policy should name its role, such as `to authenticated`. Adding `FORCE ROW LEVEL SECURITY` does not help here. The API roles `anon` and `authenticated` do not own the tables, while `service_role` bypasses RLS by design. Check which code paths use the service-role client instead.
 
-Policies must cover every operation the client performs. Because `.upsert()` runs `INSERT ... ON CONFLICT DO UPDATE`, it fails on its conflict path without an `UPDATE` policy. An `update` or `delete` that RLS filters out, though, succeeds and changes nothing.
+Policies must cover every operation the client performs. Because `.upsert()` runs `INSERT ... ON CONFLICT DO UPDATE`, it fails on its conflict path without an `UPDATE` policy. An `update` or `delete` filtered out by RLS succeeds and changes nothing.
 
 Default privileges can grant new tables and functions in `public` to `anon` and `authenticated`, so check `pg_default_acl` and revoke anything that should not be exposed. Any `SECURITY DEFINER` function in an exposed schema is also callable at `/rest/v1/rpc/<name>` unless `EXECUTE` is revoked from `public`, `anon`, and `authenticated`.
 
@@ -207,7 +207,7 @@ Default privileges can grant new tables and functions in `public` to `anon` and 
 
 Isolating tenants into separate schemas shifts tenancy from `WHERE` clauses onto `search_path`. Derive each schema name from the tenant's immutable id rather than a slug, which can be renamed or reused (#18). Never build a schema name or set `search_path` from request data, because a caller could point queries at another tenant's schema (#20).
 
-Any shared schema beside the tenant schemas (holding users, billing, or metadata) still needs the row-level rules in this guide. Writes that span the shared schema and a tenant schema remain a single unit of work (#23), even when the two go through different pools or data sources.
+A shared schema beside the tenant schemas, holding users, billing, or metadata, still needs the row-level rules in this guide. Writes that span the shared schema and a tenant schema remain a single unit of work (#23), even when the two go through different pools or data sources.
 
 DDL runs once per tenant, so a migration that acquires a lock in each schema takes as many locks as there are tenants. Catalog queries over all schemas also grow with the tenant count.
 

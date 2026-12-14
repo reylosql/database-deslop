@@ -62,7 +62,7 @@ create table notifications (
 
 ### Exclusive-arc foreign keys
 
-MySQL rejects any foreign-key referential action that modifies a column read by a `CHECK` constraint. Attempting `ON DELETE SET NULL`, `ON DELETE SET DEFAULT`, `ON UPDATE CASCADE`, `ON UPDATE SET NULL`, or `ON UPDATE SET DEFAULT` fails with error `3823`, though `ON DELETE CASCADE` and `ON DELETE RESTRICT` are allowed.
+MySQL rejects any foreign-key referential action that modifies a column read by a `CHECK` constraint. Attempting `ON DELETE SET NULL`, `ON DELETE SET DEFAULT`, `ON UPDATE CASCADE`, `ON UPDATE SET NULL`, or `ON UPDATE SET DEFAULT` fails with error `3823`. By contrast, `ON DELETE CASCADE` and `ON DELETE RESTRICT` are allowed.
 
 Where `SET NULL` is needed, or many parent tables share the association, invert the design into a shared parent table such as `comment_threads`, or declare the exclusive-arc foreign keys with `ON DELETE RESTRICT` and update or delete the rows explicitly in a transaction:
 
@@ -81,21 +81,21 @@ create table comments (
 
 ### Types and triggers
 
-Store instants as UTC `DATETIME(6)` with `DEFAULT (UTC_TIMESTAMP(6))`; `TIMESTAMP` ends in 2038. A column declared `updated_at datetime(6) not null default current_timestamp(6) on update current_timestamp(6)` needs no trigger unless an ORM writes `updated_at` back on save, because MySQL keeps whatever value the statement sends and a stale one moves the column backwards ([modeling-and-primitives.md](../modeling-and-primitives.md#8-database-primitives-10)).
+Store instants as UTC `DATETIME(6)` with `DEFAULT (UTC_TIMESTAMP(6))`; `TIMESTAMP` ends in 2038. A column declared `updated_at datetime(6) not null default current_timestamp(6) on update current_timestamp(6)` needs no trigger unless an ORM writes `updated_at` back on save. MySQL keeps whatever value the statement sends, so a stale one moves the column backwards ([modeling-and-primitives.md](../modeling-and-primitives.md#8-database-primitives-10)).
 
 MySQL triggers don't fire for rows removed by `ON DELETE CASCADE`, so archive cascaded children explicitly in a transaction.
 
-Check driver options and `information_schema` for overrides that undo MySQL 8's safe defaults: `sql_mode=''` turns invalid dates into `'0000-00-00'`, a `utf8mb3` column cannot store 4-byte characters such as emoji, and a MyISAM table ignores foreign keys and transactions.
+Check driver options and `information_schema` for overrides that undo MySQL 8's safe defaults: `sql_mode=''` turns invalid dates into `'0000-00-00'`, a `utf8mb3` column cannot store emoji or other 4-byte characters, and a MyISAM table ignores foreign keys and transactions.
 
 ## 2. Migrations (#13, #14)
 
 MySQL runs `ALTER TABLE` under the `INSTANT`, `INPLACE`, or `COPY` algorithm: `INSTANT` changes only metadata, `INPLACE` works inside the storage engine and usually lets writes continue, and `COPY` copies the table and blocks writes until it finishes. Appending a column with `ADD COLUMN` can use `ALGORITHM=INSTANT` from 8.0.12, while `ADD COLUMN` anywhere and `DROP COLUMN` support it from 8.0.29. Adding a foreign key to an existing table, changing a column's type or collation incompatibly, and removing an `ENUM` member still copy the table or block writes.
 
-Pin the algorithm on production statements (for example, `ALTER TABLE orders ADD INDEX ..., ALGORITHM=INPLACE`) so MySQL fails instead of quietly falling back to `COPY`, and check migration helpers for a `COPY` default. Add `LOCK=NONE` only when no supported server is Galera-based. Percona XtraDB Cluster and MariaDB Galera refuse `LOCK=NONE` on every in-place `ALTER` (Ghost ran into this in TryGhost/Ghost#33689), and MySQL takes the weakest lock the algorithm allows when `LOCK` is omitted anyway. Never turn off `foreign_key_checks` just to get `INPLACE`, because doing so skips foreign-key validation.
+Pin the algorithm on production statements, as in `ALTER TABLE orders ADD INDEX ..., ALGORITHM=INPLACE`, so MySQL fails instead of quietly falling back to `COPY`. Check migration helpers for a `COPY` default. Add `LOCK=NONE` only when no supported server is Galera-based. Percona XtraDB Cluster and MariaDB Galera refuse `LOCK=NONE` on every in-place `ALTER` (Ghost ran into this in TryGhost/Ghost#33689). Without a `LOCK` clause, MySQL takes the weakest lock the algorithm allows anyway. Never turn off `foreign_key_checks` just to get `INPLACE`, because doing so skips foreign-key validation.
 
-MySQL commits the open transaction before and after every DDL statement. If a migration fails on its second statement, the first remains applied for good, so keep risky DDL in its own migration file. Even one ORM column definition can compile to multiple `ALTER`s; for example, Knex emits separate `ALTER` statements for a column and its unique index or foreign key, each committing on its own. A rerun guard that checks only for the column then skips the index after a failure between them, so put those clauses in a single `ALTER`.
+MySQL commits the open transaction before and after every DDL statement. If a migration fails on its second statement, the first remains applied for good, so keep risky DDL in its own migration file. Even one ORM column definition can compile to multiple `ALTER`s. For example, Knex emits separate `ALTER` statements for a column and its unique index or foreign key, each committing on its own. A rerun guard that checks only for the column then skips the index after a failure between them, so put those clauses in a single `ALTER`.
 
-Statements like `INSERT ... RETURNING`, `CREATE INDEX IF NOT EXISTS`, and `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` are MariaDB syntax and fail with error `1064` on MySQL 8.0 and 8.4.
+MariaDB extensions such as `INSERT ... RETURNING`, `CREATE INDEX IF NOT EXISTS`, and `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` fail with error `1064` on MySQL 8.0 and 8.4.
 
 ## 3. Concurrency (#24, #26)
 

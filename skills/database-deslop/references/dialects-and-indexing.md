@@ -32,9 +32,9 @@ Before reporting one of these traps, check which layer actually decodes the colu
 
 ## 2. Null and range traps (#32)
 
-Avoid `NOT IN` over a subquery that can return `NULL`. Because `3 NOT IN (1, 2, NULL)` evaluates to `UNKNOWN` rather than true, a single `NULL` from the subquery makes the outer query return no rows at all ([PostgreSQL wiki, "Don't Do This"](https://wiki.postgresql.org/wiki/Don%27t_Do_This)). Use `NOT EXISTS` instead, and decide what a `NULL` in the outer column should do, since `NOT EXISTS` keeps those rows whereas `NOT IN` drops them.
+Avoid `NOT IN` over a subquery that can return `NULL`. Because `3 NOT IN (1, 2, NULL)` evaluates to `UNKNOWN` rather than true, a single `NULL` from the subquery makes the outer query return no rows at all ([PostgreSQL wiki, "Don't Do This"](https://wiki.postgresql.org/wiki/Don%27t_Do_This)). Use `NOT EXISTS` instead. Check how you want `NULL` in the outer column handled: `NOT EXISTS` keeps those rows, while `NOT IN` drops them.
 
-A plain inequality such as `WHERE status != 'archived'` drops rows where `status` is `NULL`. On Postgres, write `status IS DISTINCT FROM 'archived'` instead; the dialect packs give the MySQL and SQLite forms.
+A plain inequality (`WHERE status != 'archived'`) drops rows where `status` is `NULL`. On Postgres, write `status IS DISTINCT FROM 'archived'`. The dialect packs cover MySQL and SQLite.
 
 Don't use `BETWEEN` on timestamps. Its upper bound is inclusive, so consecutive ranges count a row on the boundary twice, while a range written to end at `23:59:59` misses the last second. Write `ts >= $start AND ts < $end` instead.
 
@@ -47,7 +47,7 @@ In JavaScript, an array of rows is never falsy, even when empty, so `if (!rows)`
 
 ## 3. Index-usable predicates and `LIKE` (#33)
 
-A B-tree index can only be used when the indexed column stands bare on one side of the comparison. Wrapping the column in a function or arithmetic rules out an index lookup, though rewriting the predicate as a range or moving the arithmetic onto the bound restores it ([Markus Winand, Use The Index, Luke](https://use-the-index-luke.com/)):
+A B-tree index only works when the indexed column stands bare on one side of the comparison ([Markus Winand, Use The Index, Luke](https://use-the-index-luke.com/)). Wrapping it in a function or arithmetic rules out an index lookup. Rewrite the predicate as a range, or move the arithmetic onto the bound:
 
 ```sql
 -- Bad: a function or arithmetic on the indexed column rules out a B-tree lookup
@@ -68,7 +68,7 @@ where price_cents > floor(10000 / 1.1)::bigint;
 
 When a lookup has to wrap the column, create an expression index that matches the query. For example, a case-insensitive lookup pairs `CREATE INDEX users_email_lower_idx ON users (lower(email))` with `WHERE lower(email) = lower($1)`.
 
-Predicates with `OR` across two indexed columns can fall back to a sequential scan. If a filter like `WHERE author_id = $1 OR reviewer_id = $1` scans the table, try rewriting it as a `UNION ALL`, removing duplicates if one row can match both branches.
+Predicates with `OR` across two indexed columns, like `WHERE author_id = $1 OR reviewer_id = $1`, can fall back to a sequential scan. When that happens, try rewriting the query as a `UNION ALL`, removing duplicates if one row can match both branches.
 
 User input concatenated into `LIKE $1 || '%'` treats any `%` or `_` in the input as a wildcard. Escape `\`, `%`, and `_` before appending the pattern:
 
@@ -78,7 +78,9 @@ User input concatenated into `LIKE $1 || '%'` treats any `%` or `_` in the input
 where code like replace(replace(replace($1, '\', '\\'), '%', '\%'), '_', '\_') || '%' escape '\'
 ```
 
-A literal substring test such as `strpos(col, $1) > 0` or `position` is the right choice where wildcards would be misread, as in ids that contain `_`. Because it cannot use a B-tree or `pg_trgm` index, it scans the table, though that matters only once the table gets large. On Postgres 15 and later, `starts_with(code, $1)` is a literal prefix test that needs the same `C` collation or `text_pattern_ops` index as `LIKE`.
+A literal substring test (`strpos(col, $1) > 0` or `position`) is the right choice where wildcards would be misread, as in ids containing `_`. It cannot use a B-tree or `pg_trgm` index, so it scans the table. That matters only once the table gets large.
+
+On Postgres 15 and later, `starts_with(code, $1)` is a literal prefix test and needs the same `C` collation or `text_pattern_ops` index as `LIKE`.
 
 Full-text search matches words and their stems, not arbitrary substrings. Use it only when word matching is what the feature needs, and use `pg_trgm` for substring search.
 
@@ -87,7 +89,7 @@ Full-text search matches words and their stems, not arbitrary substrings. Use it
 
 ## 4. Bounded lists and keyset pagination (#34)
 
-Put an upper `LIMIT` on every list endpoint, including one with a `?since=` filter that a caller can set to 1970. Deep `OFFSET` queries read and throw away every row before the page and shift as rows are inserted and deleted ([Markus Winand, "No Offset"](https://use-the-index-luke.com/no-offset)), though a small, bounded offset on a quiet admin list is fine.
+Put an upper `LIMIT` on every list endpoint, including one with a `?since=` filter that a caller can set to 1970. Deep `OFFSET` queries read and throw away every row before the page and shift as rows are inserted and deleted ([Markus Winand, "No Offset"](https://use-the-index-luke.com/no-offset)). A small, bounded offset on a quiet admin list is fine.
 
 For deeper paging, a keyset seek needs an index matching the sort order, a unique tiebreaker such as `id`, timestamps at full precision, and a stated policy for sort keys that can be `NULL`:
 
@@ -102,7 +104,7 @@ limit 20;
 
 MySQL needs the expanded `OR` form to get a range scan ([dialect/mysql.md](dialect/mysql.md)).
 
-Following a table as rows are added is a different problem from paging through it. A cursor like `WHERE seq > $cursor` on a table still being inserted into skips rows, because a sequence hands out numbers in insert order while transactions commit in any order:
+Following a table as rows are added is a different problem from paging through it. A cursor like `WHERE seq > $cursor` on a table still being inserted into skips rows. Sequences hand out numbers in insert order, but transactions commit in any order:
 
 1. Transaction A inserts a row and takes `seq = 41`.
 2. Transaction B inserts a row, takes `seq = 42`, and commits.
@@ -122,7 +124,7 @@ In a composite B-tree index, put equality columns first and the range or sort co
 
 Beyond plain B-trees, use `GIN (payload jsonb_path_ops)` when queries only test containment with `@>`, `BRIN` for very large append-only time series, and partial indexes for small, skewed subsets such as `WHERE status = 'pending'`.
 
-Before recommending that an index be dropped, check more than its columns. A narrower `UNIQUE` index is not redundant just because a wider one shares its leading column. Compare uniqueness, predicates, column order, collation, and operator classes, check whether a constraint owns it, and review production usage on the primary and every replica.
+Before recommending that an index be dropped, check more than its columns. A narrower `UNIQUE` index is not redundant just because a wider one shares its leading column. Compare uniqueness, predicates, column order, collation, and operator classes, and check whether a constraint owns it. Then review production usage on the primary and every replica.
 
 - **Find:** Foreign-key columns that no index leads with; an index added by the diff that no query filters, joins, or sorts by (including an `index: true` declared by a library and copied into the schema); an index on an encrypted secret, which no query can use.
 - **Clear:** Foreign-key indexes added outside the schema language in raw `CREATE INDEX` migrations. Check the migrations before reporting a foreign key as unindexed.
@@ -190,7 +192,7 @@ On Postgres 16 and later, `pg_stat_user_indexes.last_idx_scan` also shows when e
 
 ### Postgres: find unindexed foreign-key candidates
 
-The query below lists each foreign key that no valid, non-partial index leads with. Columns in `INCLUDE` do not count, though column order among the leading keys does not matter, so an index on `(b, a)` covers a foreign key on `(a, b)`. A key covered only by a partial index is still listed with `has_partial_index_to_review` set, because `WHERE fk_col IS NOT NULL` usually covers it while other predicates may not:
+The query below lists each foreign key that no valid, non-partial index leads with. Columns in `INCLUDE` do not count. Column order among the leading keys does not matter, so an index on `(b, a)` covers a foreign key on `(a, b)`. A key covered only by a partial index is still listed with `has_partial_index_to_review` set, because `WHERE fk_col IS NOT NULL` usually covers it while other predicates may not:
 
 ```sql
 select

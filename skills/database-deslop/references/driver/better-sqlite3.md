@@ -6,7 +6,7 @@ Load this pack when the repository uses `better-sqlite3`.
 
 ## 1. An `async` transaction callback (#23)
 
-Because `better-sqlite3` is synchronous, `db.transaction(fn)` expects `fn` to be synchronous too. An `async` callback throws, yet the writes after its first `await` still execute:
+Because `better-sqlite3` is synchronous, `db.transaction(fn)` expects `fn` to be synchronous too. An `async` callback throws, but writes after its first `await` still execute:
 
 ```ts
 // Throws "Transaction function cannot return a promise" and rolls back row 1,
@@ -28,6 +28,6 @@ By default, `better-sqlite3` returns SQLite `INTEGER` values as a JavaScript `nu
 
 ## 3. Defaults (#24, #31)
 
-Connections opened with `better-sqlite3` 13 already set `foreign_keys = 1` and `busy_timeout = 5000`. A web app with several readers still needs `PRAGMA journal_mode = WAL`, though, and a transaction that reads before writing still needs `.immediate(...)` ([dialect/sqlite.md](../dialect/sqlite.md#3-transactions-and-connections-23-24-27-31)).
+Connections opened with `better-sqlite3` 13 already set `foreign_keys = 1` and `busy_timeout = 5000`. A web app with several readers still needs `PRAGMA journal_mode = WAL`, and a transaction that reads before writing still needs `.immediate(...)` ([dialect/sqlite.md](../dialect/sqlite.md#3-transactions-and-connections-23-24-27-31)).
 
 - **Clear:** No `PRAGMA foreign_keys = ON` or `busy_timeout`, unless code turns them off or the version is older than 13.

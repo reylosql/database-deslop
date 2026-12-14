@@ -85,7 +85,7 @@ Audit this codebase's database layer with database-deslop and prioritize confirm
 Design the billing and webhook tables with database-deslop, including accept and reject SQL fixtures.
 ```
 
-During an audit, tables and migrations added in a diff must pass every rule, while existing schema is checked only against rules whose violations are bugs rather than design choices. Each report ends with a coverage ledger showing what was and wasn't checked. In design mode, the agent pairs each invariant with accept and reject SQL fixtures to run on a scratch database matching production's engine.
+In an audit, tables and migrations added in a diff must pass every rule. Existing schema is checked only against rules whose violations are bugs, not design choices. Each report ends with a coverage ledger showing what was and wasn't checked. In design mode, the agent pairs each invariant with accept and reject SQL fixtures to run on a scratch database matching production's engine.
 
 <br />
 

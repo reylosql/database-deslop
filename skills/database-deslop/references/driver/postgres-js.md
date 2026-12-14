@@ -6,7 +6,7 @@ Load this pack when the repository uses `postgres` (`postgres.js`).
 
 ## 1. Raw SQL and transactions (#20, #23)
 
-A tagged template like `` sql`select * from tasks where id = ${id}` `` binds its values as parameters, whereas `sql.unsafe(...)` puts its input directly into the SQL. Trace what reaches `sql.unsafe(...)`.
+A tagged template like `` sql`select * from tasks where id = ${id}` `` binds its values as parameters. Calling `sql.unsafe(...)` puts its input directly into the SQL. Trace what reaches it.
 
 Inside `await sql.begin(async (tx) => ...)`, run every query through `tx` rather than the outer `sql`, because calls on `sql` execute outside the transaction. When you call `sql.reserve()` to pin one connection for session state, release it in `finally`.
 
@@ -14,9 +14,9 @@ Inside `await sql.begin(async (tx) => ...)`, run every query through `tx` rather
 
 ## 2. Decoding (#7)
 
-Like `pg`, `postgres.js` returns `int8` and `numeric` as strings unless custom `types` are registered. It parses a zoneless `timestamp` (OID 1114) in the process's time zone, while Drizzle on top of it parses the same column as UTC; the two can disagree.
+Like `pg`, `postgres.js` returns `int8` and `numeric` as strings unless custom `types` are registered. It parses a zoneless `timestamp` (OID 1114) in the process's time zone, while Drizzle on top of it parses the same column as UTC. The two can disagree.
 
-Setting `fetch_types: false` skips the type lookup at connect, which some poolers require. With the lookup skipped, though, array parameters and results lose their element types. For example, a single array parameter in `where id = any(${ids})` can fail with `22P02`. Cast the parameter in SQL (`${ids}::bigint[]`) or keep `fetch_types` on.
+Setting `fetch_types: false` skips the type lookup at connect, which some poolers require. With the lookup skipped, array parameters and results lose their element types. For example, a single array parameter in `where id = any(${ids})` can fail with `22P02`. Cast the parameter in SQL (`${ids}::bigint[]`) or keep `fetch_types` on.
 
 ## 3. Connections and poolers (#31)
 

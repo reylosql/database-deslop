@@ -1,6 +1,6 @@
 # Round Trips & Single-Statement SQL
 
-When a page gets slow as data grows, the usual cause is a query count that scales with the number of rows. Two or three constant queries are rarely a problem, and aren't worth merging into a single statement with a worse plan.
+When a page slows down as data grows, the usual cause is a query count that grows with it. Two or three constant queries are rarely a problem. Merging them into a single statement isn't worth a worse query plan.
 
 ## Contents
 
@@ -10,14 +10,14 @@ When a page gets slow as data grows, the usual cause is a query count that scale
 
 ## 1. Round trips that grow with data (#36)
 
-N+1 reads happen when code runs a query per parent row inside a `for` loop, `Promise.all(ids.map(findOne))`, or a GraphQL or tRPC field resolver. Replace the loop with a bounded eager load, or a set-based query like `where id = any($1)`.
+N+1 reads happen when code runs a query per parent row inside a `for` loop, `Promise.all(ids.map(findOne))`, or a GraphQL or tRPC field resolver. Replace the loop with a bounded eager load or a set-based query such as `where id = any($1)`.
 
-Per-row `insert` and `update` loops usually collapse into a batched statement using `createMany`, `bulkCreate`, a multi-row `.values()`, `UNNEST`, or `jsonb_to_recordset`. A batch skips the ORM hooks and validations that run per row, though, so note which ones it bypasses.
+Per-row `insert` and `update` loops usually collapse into a batched statement using `createMany`, `bulkCreate`, a multi-row `.values()`, `UNNEST`, or `jsonb_to_recordset`. A batch skips per-row ORM hooks and validations, so note which ones it bypasses.
 
-Fetching an entire table or a user's whole history just to filter, sort, or count it in memory pulls every row across the wire. Push the predicate, `ORDER BY`, `LIMIT`, and aggregates into SQL, and stream exports that run to megabytes.
+Fetching an entire table or a user's whole history just to filter, sort, or count it in memory pulls every row across the wire. Push the predicate, `ORDER BY`, `LIMIT`, and aggregates into SQL. Stream exports that run to megabytes.
 
 - **Find:** an `await` on a query inside a `for`, `forEach`, `map`, or resolver; `.filter(`, `.sort(`, or `.length` applied to a query result that had no `where` or `limit`.
-- **Clear:** Prisma's `include` (which loads each relation with a `WHERE fk IN (...)` query) and Drizzle's relational `with` (which builds a single statement with a lateral subquery per relation); loops over a small, bounded list like a handful of configured providers; per-row writes that must call an external API for each row anyway.
+- **Clear:** Prisma's `include`, which loads each relation with a `WHERE fk IN (...)` query; Drizzle's relational `with`, which builds a single statement with a lateral subquery per relation; loops over a small, bounded list, such as a handful of configured providers; per-row writes that must call an external API for each row anyway.
 
 ## 2. Sibling-collection joins (#37)
 
@@ -60,11 +60,11 @@ where u.id = $1;
 
 On MySQL, `JSON_ARRAYAGG(...)` doesn't guarantee element order, so sort in an outer query or in application code when order matters.
 
-On SQLite, `json_group_array(json_object(...))` over a `LEFT JOIN` returns `[{"id":null}]` for a parent with no children unless you run it in a correlated subquery or add `FILTER (WHERE p.id IS NOT NULL)`.
+On SQLite, `json_group_array(json_object(...))` over a `LEFT JOIN` returns `[{"id":null}]` for a parent with no children. Run it in a correlated subquery or add `FILTER (WHERE p.id IS NOT NULL)` instead.
 
 ### Several counts in one pass
 
-Combine counts only when they would scan the same table anyway, since two selective index lookups are cheaper than a single full scan. When a scan is unavoidable, Postgres `FILTER` clauses compute every count in one pass:
+Combine counts only when they would scan the same table anyway. Two selective index lookups are cheaper than a full scan. When a scan is unavoidable, Postgres `FILTER` clauses compute every count in one pass:
 
 ```sql
 -- Postgres: FILTER (WHERE ...)
@@ -74,7 +74,7 @@ select
 from posts;
 ```
 
-MySQL has no `FILTER`, so use `SUM(published AND created_at >= ?)` and `SUM(NOT published)` instead, each wrapped in `COALESCE(..., 0)` because `SUM` over an empty table returns `NULL`. MySQL's `SUM` also returns a `DECIMAL`, which `mysql2` reads as a string by default, so cast counts with `CAST(... AS SIGNED)`.
+MySQL has no `FILTER`. Use `SUM(published AND created_at >= ?)` and `SUM(NOT published)` instead, wrapped in `COALESCE(..., 0)` because `SUM` returns `NULL` on an empty table. MySQL's `SUM` also returns a `DECIMAL`, which `mysql2` reads as a string by default, so cast counts with `CAST(... AS SIGNED)`.
 
 ### Filling empty columns, and partial JSON updates
 
@@ -91,7 +91,7 @@ where id = $3
 returning id, ships_on, receipt;
 ```
 
-A `PATCH` often needs two behaviors at once: a key the client omits keeps its existing value, while a key set to JSON `null` clears the column. On Postgres, `jsonb_populate_record` handles both in a single statement. Validate the payload first and use an explicit `SET (col1, col2)` list, though, because `jsonb_populate_record` ignores unknown and mis-cased keys without an error and coerces JSON numbers into text columns:
+A `PATCH` often needs two behaviors at once: an omitted key keeps its value, while JSON `null` clears the column. On Postgres, `jsonb_populate_record` handles both in a single statement. It ignores unknown and mis-cased keys without an error and coerces JSON numbers into text columns. Validate the payload first and use an explicit `SET (col1, col2)` list:
 
 ```sql
 update users u
@@ -105,7 +105,7 @@ returning u.id, u.name, u.bio;
 
 ### Membership in a list, and bulk inserts
 
-Don't generate `IN ($1, $2, ..., $5000)` with one placeholder per value. Each distinct list length forces a new statement to prepare, and long lists hit the driver's parameter limit. Joining against an unpacked list is risky too, because duplicate inputs like `[7, 7]` return duplicate rows. For membership checks, use `IN (SELECT ...)`, `EXISTS`, or a Postgres array parameter; for bulk inserts, unpack a JSON array with `jsonb_to_recordset` in a single round trip:
+Don't generate `IN ($1, $2, ..., $5000)` with one placeholder per value. Each distinct list length forces a new statement to prepare, and long lists hit the driver's parameter limit. Joining against an unpacked list is risky too, because duplicate inputs like `[7, 7]` return duplicate rows. For membership checks, use `IN (SELECT ...)`, `EXISTS`, or a Postgres array parameter. For bulk inserts, unpack a JSON array with `jsonb_to_recordset` in a single round trip:
 
 ```sql
 -- Postgres: one array parameter; duplicates in the input don't duplicate rows

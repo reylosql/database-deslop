@@ -19,7 +19,7 @@
 <div align="center">
   <a href="#install">Install</a>
   <span>&nbsp;&nbsp;•&nbsp;&nbsp;</span>
-  <a href="#rules">37 Rules</a>
+  <a href="#rules">Rules</a>
   <span>&nbsp;&nbsp;•&nbsp;&nbsp;</span>
   <a href="#supported-stacks">Supported stacks</a>
   <span>&nbsp;&nbsp;•&nbsp;&nbsp;</span>
@@ -34,16 +34,16 @@
 
 <br />
 
-Coding agents default to application-layer shortcuts instead of real SQL invariants. This skill teaches your agent to enforce them in the database:
+Coding agents tend to enforce data rules in TypeScript, where a bulk update, a second client or a raw query goes straight past them. This skill has your agent put those rules in the database, and audits the code that is already there.
 
-- 🏛️ **Real relational modeling** — invariants in SQL, one fact in one place, sound polymorphism, deliberate `ON DELETE`, and native DB primitives
-- 🛡️ **Zero-downtime DDL** — non-blocking Postgres indexes and constraints, pending-migration review, and prod-parity dev DBs
-- 🔐 **Access and tenancy** — every id scoped to the session, tenants resolved by immutable ids, composite tenant FKs, and hardened RLS
-- 🔒 **Concurrency** — guarded writes, safe retries, fenced queue claims, and side effects after commit
-- 🎯 **Noise-gated audits** — `(confirmed)` vs `(lead)` findings with the smallest native in-stack fix
-- 📦 **On-demand stack packs** — loads only the checklists for your ORM, driver, and runtime
-- 🧪 **Live-tested SQL** — verified against Postgres 14 and 18, MySQL 8.4, and SQLite
-- 📄 **Pure Markdown** — zero runtime code and zero scripts inside the skill
+It covers:
+
+- Modeling: invariants in SQL, one fact in one place, polymorphic owners, `ON DELETE` actions, and database primitives over ORM hooks
+- Migrations: non-blocking Postgres indexes and constraints, review of every pending migration, and dev databases that match production
+- Access and tenancy: ids scoped to the session, tenants resolved by immutable ids, composite tenant foreign keys, and RLS without the usual holes
+- Concurrency: guarded writes, safe retries, fenced queue claims, and side effects after commit
+
+An audit tags each finding `(confirmed)` or `(lead)` and gives the smallest fix in the stack the project already uses. Checklists for an ORM, driver or runtime load only when the repository uses it. The skill itself is Markdown, with no code.
 
 <br />
 
@@ -84,13 +84,11 @@ Audit this codebase's database layer with database-deslop and prioritize confirm
 Design the billing and webhook tables with database-deslop, including accept and reject SQL fixtures.
 ```
 
-In audit mode, every table and migration a diff adds gets the full modeling standard, while existing schema gets only the defect rules. Findings are tagged `(confirmed)` or `(lead)`. It recommends the smallest native in-stack fix first and ends with a Coverage ledger. In design mode, it pairs each invariant with accept and reject SQL fixtures on a production-parity scratch database.
+In an audit, every table and migration a diff adds is held to the full modeling standard, and existing schema only to the rules that find defects. The report ends with a ledger of what was and wasn't checked. In design mode, the agent pairs each invariant with an accept and a reject SQL fixture, run on a scratch database with production's engine.
 
 <br />
 
 ## Rules
-
-Thirty-seven rules across five areas, starting with the schema:
 
 ### Schema & modeling
 

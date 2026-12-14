@@ -1,53 +1,57 @@
 # Driver Boundaries, SQL Correctness, Indexing & Diagnostics
 
-JS/TS driver-boundary decoding (Rule 7), SQL correctness and planner hygiene (Rules 32–35), and optional strictly read-only live diagnostics. Examples are Postgres; MySQL and SQLite specifics are in [dialect/mysql.md](dialect/mysql.md) and [dialect/sqlite.md](dialect/sqlite.md).
+This guide covers the two edges of a query: how the driver turns column values into JavaScript (Rule 7), and whether a predicate returns the right rows and can use an index to do it (Rules 32–35). It ends with read-only diagnostics to run against a live database when you're invited to. The examples are Postgres; MySQL and SQLite specifics are in [dialect/mysql.md](dialect/mysql.md) and [dialect/sqlite.md](dialect/sqlite.md).
 
 ## Contents
 
-1. [Lossless decoding at the driver boundary (#7)](#1-lossless-decoding-at-the-driver-boundary-7)
-2. [SQL null and range traps (#32)](#2-sql-null-and-range-traps-32)
-3. [SARGable predicates and `LIKE` (#33)](#3-sargable-predicates-and-like-33)
+1. [Decoding at the driver boundary (#7)](#1-decoding-at-the-driver-boundary-7)
+2. [Null and range traps (#32)](#2-null-and-range-traps-32)
+3. [Index-usable predicates and `LIKE` (#33)](#3-index-usable-predicates-and-like-33)
 4. [Bounded lists and keyset pagination (#34)](#4-bounded-lists-and-keyset-pagination-34)
-5. [Index discipline (#35)](#5-index-discipline-35)
-6. [Optional live diagnostics (read-only)](#6-optional-live-diagnostics-read-only)
+5. [Indexes (#35)](#5-indexes-35)
+6. [Live diagnostics](#6-live-diagnostics)
 
-## 1. Lossless decoding at the driver boundary (#7)
+## 1. Decoding at the driver boundary (#7)
 
-Judge the layer that actually decodes. A raw driver applies its defaults, but an ORM adapter or typed SQL layer that passes per-query type parsers replaces them: Prisma through `@prisma/adapter-pg` installs its own parsers, and Reylo passes `types` with each query. A global `setTypeParser` reaches only raw `pool.query` calls in those stacks.
+Judge the layer that decodes. A bare driver applies its own defaults, but an ORM adapter or typed SQL layer that passes its own parsers with each query replaces them: Prisma installs its own through `@prisma/adapter-pg`, and Reylo passes `types` with each query. In those stacks, a global `setTypeParser` reaches only raw `pool.query` calls.
 
-| Trap | Where it bites | Silent failure | Fix |
+| Trap | Where it happens | What goes wrong | Fix |
 | --- | --- | --- | --- |
-| **64-bit integers as JS `number`** | `mysql2` and `better-sqlite3` defaults, `pg` `setTypeParser(20, Number)`, Drizzle `bigint({ mode: "number" })`; `node:sqlite` throws `RangeError` without `readBigInts: true` | Values past `2^53 - 1` round (`9007199254740993` → `9007199254740992`) | Keep unbounded 64-bit values as `bigint` or strings (`id::text` in JSON); `supportBigNumbers` + `bigNumberStrings` on `mysql2`, `.safeIntegers(true)` on `better-sqlite3` |
-| **`int8`, `numeric`, and `count(*)` as strings** | `pg` and `postgres.js` defaults | A hand-typed `count: number` gives `"42" + 1 === "421"` | Cast bounded counts in SQL (`count(*)::int`) or parse explicitly |
-| **`DATE` as local midnight** | `pg` OID 1082 default parser | `'2026-03-01'` becomes `2026-02-28T15:00:00.000Z` in UTC+9 | Return `'YYYY-MM-DD'` strings (`setTypeParser(1082, v => v)` or `col::text`) |
-| **`NUMERIC` as float** | `mysql2` `decimalNumbers: true`, `Number(row.amount)`, `jsonb_build_object` → `JSON.parse` | Money loses cents | Integer minor units or exact strings; cast decimals `::text` inside built JSON |
-| **Microseconds truncated by JS `Date`** | Postgres `timestamptz` (6 digits) → `Date` (3 digits) | Keyset cursors skip rows sharing a millisecond | Pass the database's own ISO string back as the cursor, or compare in SQL |
-| **Zoneless `timestamp` read two ways** | `postgres.js` parses OID 1114 in the process's local zone, Drizzle parses it as UTC; SQL-side `now()` under a non-UTC session `TimeZone` | One column holds two zones, or the same row reads differently per client | `timestamptz` for instants, or pin `TimeZone = 'UTC'` on every connection and parse consistently |
-| **`timestamptz` inside `jsonb_build_object()`** | Postgres JSON builders | Serialized with the session offset (`-08:00`) while columns use `Z` | Sort in SQL, or parse with an RFC 3339 parser |
-| **Array `NULL` elements** | Postgres `TEXT[] NOT NULL` typed as `string[]` | `ARRAY['a', NULL]` passes `NOT NULL` | `CHECK (array_position(tags, NULL) IS NULL)` |
+| 64-bit integers as `number` | `mysql2` and `better-sqlite3` by default, `pg` after `setTypeParser(20, Number)`, Drizzle's `bigint({ mode: "number" })`; `node:sqlite` throws `RangeError` instead unless `readBigInts: true` | Values past `2^53 - 1` round: `9007199254740993` becomes `9007199254740992` | Keep unbounded 64-bit values as `bigint` or strings (`id::text` in JSON); set `supportBigNumbers` and `bigNumberStrings` on `mysql2`, and `.safeIntegers(true)` on `better-sqlite3` |
+| `int8`, `numeric` and `count(*)` as strings | `pg` and `postgres.js` by default | A count typed `number` by hand gives `"42" + 1 === "421"` | Cast bounded counts in SQL (`count(*)::int`), or parse them |
+| `DATE` as local midnight | `pg`'s default parser for OID 1082 | `'2026-03-01'` becomes `2026-02-28T15:00:00.000Z` in UTC+9 | Return `'YYYY-MM-DD'` strings: `setTypeParser(1082, v => v)` or `col::text` |
+| `NUMERIC` as a float | `mysql2` with `decimalNumbers: true`, `Number(row.amount)`, `jsonb_build_object` read back through `JSON.parse` | Money loses cents | Integer minor units or exact strings; cast decimals to `::text` inside JSON the query builds |
+| Microseconds cut by `Date` | Postgres `timestamptz` (six digits) read into a JavaScript `Date` (three) | A keyset cursor skips rows that share a millisecond | Pass the database's own timestamp string back as the cursor, or compare in SQL |
+| Zoneless `timestamp` read two ways | `postgres.js` parses OID 1114 in the process's time zone, while Drizzle parses it as UTC; SQL's `now()` under a session `TimeZone` that isn't UTC | One column holds two zones, or the same row reads differently in two clients | `timestamptz` for instants, or `TimeZone = 'UTC'` on every connection and one parser |
+| `timestamptz` inside `jsonb_build_object()` | Postgres's JSON builders | Written with the session's offset (`-08:00`) while plain columns use `Z` | Sort in SQL, or parse with an RFC 3339 parser |
+| `NULL` elements in arrays | A `TEXT[] NOT NULL` column typed `string[]` | `ARRAY['a', NULL]` satisfies `NOT NULL` | `CHECK (array_position(tags, NULL) IS NULL)` |
 
-- **Find:** `setTypeParser`, `mode: "number"`, `sql<number>` over `count(`, `Number(row.` on id or money columns, `new Date(` on cursor values, and `res.rows as {`.
-- **Clear:** A value already wrapped in `Number(...)` or cast `::int` at the read; a `number` column whose domain can never pass `2^53` (byte sizes, version counters, row counts); and any trap the decoding layer overrides.
+- **Find:** `setTypeParser`, `mode: "number"`, `sql<number>` over a `count(`, `Number(row.` on an id or money column, `new Date(` on a cursor value, and `res.rows as {`.
+- **Clear:** A value wrapped in `Number(...)` or cast `::int` where it's read; a `number` column whose values can never pass `2^53`, such as byte sizes, version counters and row counts; and any trap the decoding layer overrides.
 
-## 2. SQL null and range traps (#32)
+## 2. Null and range traps (#32)
 
-- **`NOT IN` over a nullable subquery:** `3 NOT IN (1, 2, NULL)` evaluates to `UNKNOWN`, so a `NOT IN` subquery containing one `NULL` returns no rows. Rewrite as `NOT EXISTS` and state the null policy for the outer column (`NOT EXISTS` includes outer `NULL`s; `NOT IN` excluded them).
-- **Null-safe inequality:** `WHERE status != 'archived'` drops rows where `status IS NULL`. Use `status IS DISTINCT FROM 'archived'` `[PG]` (MySQL and SQLite forms in their packs).
-- **Half-open timestamp ranges:** never `BETWEEN` on timestamps; write `ts >= $start AND ts < $end`.
-- **Nullability and cardinality:** columns from the nullable side of a `LEFT JOIN`, scalar subqueries, and `SUM`/`MIN`/`MAX`/`AVG` over empty sets are nullable (unlike `COUNT`). An array result is never falsy, so `if (!rows)` never fires.
+`NOT IN` over a subquery that can return `NULL` is a trap: `3 NOT IN (1, 2, NULL)` is `UNKNOWN`, not true, so once the subquery returns a single `NULL`, the query returns no rows at all ([PostgreSQL wiki, "Don't Do This"](https://wiki.postgresql.org/wiki/Don%27t_Do_This)). Use `NOT EXISTS`, and decide what a `NULL` in the outer column should do, since `NOT EXISTS` keeps those rows and `NOT IN` dropped them.
 
-- **Find:** `not in (select`, `!=` / `<>` on nullable columns, `between` on timestamps, `if (!rows)`.
+`WHERE status != 'archived'` drops the rows where `status` is `NULL`. Use `status IS DISTINCT FROM 'archived'` on Postgres; the packs have the MySQL and SQLite forms.
 
-## 3. SARGable predicates and `LIKE` (#33)
+Don't use `BETWEEN` on timestamps. Its upper bound is inclusive, so consecutive ranges count a row on the boundary twice, or a range written to end at `23:59:59` misses the last second. Write `ts >= $start AND ts < $end`.
 
-Keep indexed columns bare on one side of comparisons:
+A column from the nullable side of a `LEFT JOIN` is nullable, and so is a scalar subquery, which returns `NULL` when it finds no row. `SUM`, `MIN`, `MAX` and `AVG` over no rows return `NULL`, unlike `COUNT`. An array result is never falsy, so `if (!rows)` never fires.
+
+- **Find:** `not in (select`, `!=` or `<>` on nullable columns, `between` on timestamps, and `if (!rows)`.
+
+## 3. Index-usable predicates and `LIKE` (#33)
+
+An index helps only when the indexed column stands bare on one side of the comparison. Wrap it in a function or arithmetic, and the B-tree can't be used ([Markus Winand, Use The Index, Luke](https://use-the-index-luke.com/)):
 
 ```sql
--- Bad: function or arithmetic on indexed column disables B-tree lookup
+-- Bad: a function or arithmetic on the indexed column rules out a B-tree lookup
 select id from orders where extract(year from created_at) = 2026;
 select id from products where price_cents * 1.1 > 10000;
 
--- Good: half-open range (matching the intended timezone — EXTRACT uses session TZ) and bare column
+-- Good: a half-open range on the bare column; EXTRACT uses the session time zone,
+-- so write the bounds in the zone you mean
 select id from orders
 where created_at >= '2026-01-01T00:00:00Z'
   and created_at <  '2027-01-01T00:00:00Z';
@@ -56,26 +60,26 @@ select id from products
 where price_cents > 10000 / 1.1;
 ```
 
-For case-insensitive lookups, pair `CREATE INDEX users_email_lower_idx ON users (lower(email))` with `WHERE lower(email) = lower($1)`. When an `OR` across two indexed columns (`WHERE author_id = $1 OR reviewer_id = $1`) degrades to a sequential scan, test a `UNION ALL` rewrite (deduplicating if both can match one row).
+For a case-insensitive lookup, pair `CREATE INDEX users_email_lower_idx ON users (lower(email))` with `WHERE lower(email) = lower($1)`. When an `OR` across two indexed columns, such as `WHERE author_id = $1 OR reviewer_id = $1`, falls back to a sequential scan, try rewriting it as a `UNION ALL`, removing duplicates if one row can match both.
 
-User input concatenated into `LIKE $1 || '%'` treats `%` and `_` inside it as wildcards. Escape `\`, `%`, and `_`:
+User input concatenated into `LIKE $1 || '%'` treats any `%` or `_` in the input as a wildcard. Escape `\`, `%` and `_`:
 
 ```sql
--- Postgres: escaped prefix search stays B-tree usable (with C collation or text_pattern_ops)
--- and escaped substring search stays pg_trgm index usable
+-- Postgres: the escaped prefix search can still use a B-tree index (with C collation
+-- or text_pattern_ops), and an escaped substring search can still use pg_trgm
 where code like replace(replace(replace($1, '\', '\\'), '%', '\%'), '_', '\_') || '%' escape '\'
 ```
 
-A literal substring test (`strpos(col, $1) > 0`, `position`) is correct where wildcards would be misread (ids containing `_`). It cannot use a `pg_trgm` or B-tree index, so it is only a concern on large unindexed scans. On `[PG15+]`, `starts_with(code, $1)` is a literal prefix test needing the same `C` collation or `text_pattern_ops` index as `LIKE`. Full-text search matches tokens and stems, not substrings; switch to it only when token semantics fit, otherwise use `pg_trgm`.
+A literal substring test, `strpos(col, $1) > 0` or `position`, is correct where a wildcard would be misread, as in ids that contain `_`. It can't use a `pg_trgm` or B-tree index, so it scans, which matters only on a large table. On Postgres 15 and later, `starts_with(code, $1)` is a literal prefix test that needs the same `C` collation or `text_pattern_ops` index as `LIKE`. Full-text search matches words and their stems, not substrings, so use it only when that is what the feature means, and `pg_trgm` otherwise.
 
-- **Find:** Functions or arithmetic wrapping a column in `WHERE`; `like` / `ilike` with concatenated input; `contains:` / `startsWith:` filters fed by user input.
+- **Find:** functions or arithmetic around a column in a `WHERE`; `like` or `ilike` with input concatenated in; `contains:` and `startsWith:` filters fed by user input.
 
 ## 4. Bounded lists and keyset pagination (#34)
 
-Put an upper `LIMIT` on every list endpoint, including a `?since=` that a caller can set to the epoch. Deep `OFFSET` scans and discards every preceding row and drifts as rows change; bounded small offsets on low-volume admin lists are fine. Keyset seeking needs a matching index, a unique tiebreaker (`id`), preserved timestamp precision, and an explicit policy for nullable sort keys:
+Put an upper `LIMIT` on every list endpoint, including one with a `?since=` a caller can set to 1970. A deep `OFFSET` reads and throws away every row before the page, and shifts as rows are inserted and deleted ([Markus Winand, "No Offset"](https://use-the-index-luke.com/no-offset)); a small, bounded offset on a quiet admin list is fine. A keyset seek needs an index that matches the sort, a unique tiebreaker such as `id`, timestamps at full precision, and a stated policy for sort keys that can be `NULL`:
 
 ```sql
--- Postgres: tuple seek backed by index (created_at desc, id desc) on NOT NULL created_at
+-- Postgres: a tuple seek on an index (created_at desc, id desc), with created_at NOT NULL
 select id, title, created_at
 from posts
 where (created_at, id) < ($1::timestamptz, $2::bigint)
@@ -83,35 +87,41 @@ order by created_at desc, id desc
 limit 20;
 ```
 
-MySQL needs the expanded `OR` form for a range scan ([dialect/mysql.md](dialect/mysql.md)).
+MySQL needs the expanded `OR` form to get a range scan ([dialect/mysql.md](dialect/mysql.md)).
 
-**Tailing a sequence is not paging.** `WHERE seq > $cursor` over live inserts skips rows whose transactions commit after a higher `seq` was already read: sequence order is not commit order. Serialize writers per stream with `pg_advisory_xact_lock`, or read only below the oldest in-flight writer's position.
+Following a table as rows are added is a different problem from paging through it. `WHERE seq > $cursor` on a table that's still being inserted into skips rows, because a sequence hands out numbers in insert order and transactions commit in any order:
 
-- **Find:** `findMany` / `select` without `take` / `limit` on user-growing tables; `skip:` / `offset` fed by a page number; `where seq >` or `id >` cursors over tables still being inserted into.
-- **Clear:** Lists bounded by the data model (a user's handful of API keys, users per tenant, an enum-sized lookup table); state the bound.
+1. Transaction A inserts a row and takes `seq = 41`.
+2. Transaction B inserts a row, takes `seq = 42`, and commits.
+3. A reader returns everything up to 42 and saves 42 as its cursor.
+4. A commits. Its row has `seq = 41`, below the cursor, so no later read returns it.
 
-## 5. Index discipline (#35)
+Serialize the writers of each stream with `pg_advisory_xact_lock`, or read only below the position of the oldest writer still in flight.
 
-- **Index foreign keys used in joins or parent deletes `[PG / SQLite]`.** Postgres and SQLite do not auto-index FK columns (MySQL InnoDB does). Tiny tables need not be flagged.
-- **Composite B-tree order:** equality predicates first, range or sort column last; `INCLUDE (...)` `[PG11+]` for index-only scans.
-- **Specialized Postgres indexes:** `GIN (payload jsonb_path_ops)` when queries only use `@>`; `BRIN` for huge append-only time series; partial indexes for skewed subsets.
-- **Verify before recommending removal.** A narrower `UNIQUE` index is not redundant because a wider non-unique index shares its leading column. Check uniqueness, predicates, column order, collation, operator class, constraint ownership, and **production** primary and replica usage first.
+- **Find:** `findMany` or `select` with no `take` or `limit` on a table that grows with use; `skip:` or `offset` computed from a page number; `where seq >` or `id >` cursors over tables still being inserted into.
+- **Clear:** Lists the data model bounds, such as a user's handful of API keys, the users of one tenant, or a lookup table the size of an enum; say what the bound is.
 
-- **Find:** An index the diff adds that no query filters, joins, or sorts by, including library-declared `index: true` copied into the schema (an index on an encrypted secret is pure write cost).
-- **Clear:** ORMs and SQL migrations sometimes add FK indexes outside the schema DSL (Prisma `// @@partial_index` comments, raw `CREATE INDEX` migrations). Check the migrations before claiming an FK is unindexed.
+## 5. Indexes (#35)
 
-## 6. Optional live diagnostics (read-only)
+Postgres and SQLite don't index foreign-key columns automatically, though MySQL's InnoDB does. Index a foreign key that joins use, or that deleting a parent has to check, unless the table is tiny.
 
-Run live queries **only when explicitly invited** against a target database. MySQL and SQLite diagnostics are in their packs.
+In a composite B-tree, put the equality columns first and the range or sort column last. The index can seek on every leading column compared with `=`, but a range ends the seek, and any column after it can only be filtered. `INCLUDE (...)` (Postgres 11 and later) adds columns for index-only scans without making them part of the key. Use `GIN (payload jsonb_path_ops)` when queries only test containment with `@>`, `BRIN` for very large append-only time series, and partial indexes for small, skewed subsets such as `WHERE status = 'pending'`.
 
-### Query plans (strictly read-only by default)
+Check before recommending that an index be dropped. A narrower `UNIQUE` index isn't redundant just because a wider index shares its first column, so check its uniqueness, predicate, column order, collation, operator class and whether a constraint owns it. Then check its use in production, on the primary and every replica.
 
-- **Default to plain `EXPLAIN <query>`**, which plans without executing.
-- **Never run `EXPLAIN ANALYZE` on any write statement** (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, or a `SELECT` with a data-modifying CTE): it **executes** the statement and its cascades.
-- Run `EXPLAIN (ANALYZE, BUFFERS)` only on an inspected, side-effect-free `SELECT` inside a read-only transaction with a short timeout:
+- **Find:** an index the diff adds that no query filters, joins or sorts by, including an `index: true` a library declares that was copied into the schema; an index on an encrypted secret only adds write cost.
+- **Clear:** ORMs and SQL migrations sometimes add foreign-key indexes outside the schema language, such as Prisma's `// @@partial_index` comments and raw `CREATE INDEX` migrations. Check the migrations before reporting a foreign key as unindexed.
+
+## 6. Live diagnostics
+
+Run live queries only when you're invited to, against a database you were given. The MySQL and SQLite diagnostics are in their packs.
+
+### Query plans
+
+Default to plain `EXPLAIN <query>`, which plans the query without running it. Never run `EXPLAIN ANALYZE` on a write, whether `INSERT`, `UPDATE`, `DELETE`, `MERGE`, or a `SELECT` with a data-modifying CTE: it runs the statement, cascades and all. Run `EXPLAIN (ANALYZE, BUFFERS)` only on a `SELECT` you have read and know has no side effects, inside a read-only transaction with a short timeout:
 
 ```sql
--- Postgres: inspected SELECT only
+-- Postgres: an inspected SELECT only
 begin read only;
 set local statement_timeout = '5s';
 explain (analyze, buffers, format text)
@@ -119,17 +129,18 @@ select ...;
 rollback;
 ```
 
-Watch for `Seq Scan` on large tables, `Rows Removed by Filter` dwarfing returned rows, and `Sort Method: external merge Disk`. Treat estimate-vs-actual mismatches as a lead, not proof of stale statistics.
+Look for `Seq Scan` on large tables, a `Rows Removed by Filter` far larger than the rows returned, and `Sort Method: external merge Disk`. A large gap between estimated and actual rows is a lead to investigate, not proof that the statistics are stale.
 
-### Production-only Postgres statistics (`pg_stat_statements` & unused indexes)
+### Production statistics
 
-**Never run these against dev or staging and recommend dropping indexes** — low-traffic environments report virtually every index as unused. On production, verify `pg_stat_statements` is installed and visible, check `pg_stat_database.stats_reset` age, and inspect **both primary and read replicas** (plus infrequent batch/reporting jobs) before acting.
+Dev and staging get little traffic, so their statistics report nearly every index as unused; never recommend dropping an index from them. On production, check that `pg_stat_statements` is installed and visible and how long ago the statistics were reset, and look at the primary and every read replica, allowing for batch and reporting jobs that run rarely, before acting.
 
 ```sql
 -- Check stats reset age first
 select datname, stats_reset from pg_stat_database where datname = current_database();
 
--- Top call-count / total-time candidates (correlate with request traces: 1M single-row PK lookups across 1M requests is not N+1)
+-- Highest total time first; check request traces before calling one an N+1,
+-- since 1M single-row lookups over 1M requests is one lookup per request
 select
   calls,
   round(total_exec_time::numeric, 1) as total_ms,

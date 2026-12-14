@@ -44,5 +44,5 @@ if (res.affected !== 1) throw new ConflictError("stale version");
 
 - **`repository.upsert(..., { conflictPaths })`** needs a non-partial unique index on exactly those columns (#27).
 - **Pool settings reach `pg` through the `DataSource`:** `poolSize` becomes `max` and `connectTimeoutMS` becomes `connectionTimeoutMillis`; everything else (`statement_timeout`, `query_timeout`, `idle_in_transaction_session_timeout`) goes in `extra`. Check `extra` before reporting missing timeouts.
-- **Migration runners:** many TypeORM apps outgrow `migration:run` for their own upgrade commands; read that runner before judging transaction scope ([../migrations-and-ddl.md](../migrations-and-ddl.md#2-how-each-tool-wraps-migrations-in-transactions)).
+- **Migration runners:** many TypeORM apps outgrow `migration:run` for their own upgrade commands; read that runner before judging transaction scope ([../migrations-and-ddl.md](../migrations-and-ddl.md#2-how-each-tool-runs-migrations)).
 

@@ -39,6 +39,6 @@ try {
 ## 4. `execute()` vs `query()`, timezones, and TLS
 
 - **Parameterization:** Both `execute(sql, params)` (binary prepared statements) and `query(sql, params)` (text protocol) safely bind `?` values. Flag string concatenation or un-allowlisted `??` identifiers (`raw-sql-injection`).
-- **Prepared statement cache:** Knex and most ORMs call `query()`, so this applies only to direct `execute()` calls. `execute()` caches prepared statements per connection; bound dynamic `IN (?, ?, ...)` shapes or use `maxPreparedStatements` / `query()` for variable-length `IN` lists (or `JSON_TABLE` as in [../orm-and-round-trips.md](../orm-and-round-trips.md#set-based-list-membership--bulk-inserts)).
+- **Prepared statement cache:** Knex and most ORMs call `query()`, so this applies only to direct `execute()` calls. `execute()` caches prepared statements per connection; bound dynamic `IN (?, ?, ...)` shapes or use `maxPreparedStatements` / `query()` for variable-length `IN` lists (or `JSON_TABLE` as in [../orm-and-round-trips.md](../orm-and-round-trips.md#membership-in-a-list-and-bulk-inserts)).
 - **Timezone alignment:** Without `timezone: "Z"`, `mysql2` interprets `DATETIME` strings using the Node process's local timezone, shifting dates across hosts. Set `timezone: "Z"` and store UTC consistently.
 - **TLS:** Flag `ssl: { rejectUnauthorized: false }` for remote MySQL connections (`tls-disabled`).

@@ -1,35 +1,35 @@
 # Round Trips & Single-Statement SQL
 
-Query counts and row counts that grow with data (Rules 36–37), and verified single-statement replacements for the shapes that cause them. Collapse queries only when round trips **scale with data**, create a **race**, or sit on a **measured hot path**; do not merge 2–3 constant queries into a statement with a worse plan.
+A query count that grows with the data is the most common way a correct page becomes a slow one. This guide covers those cases (Rules 36–37), and gives single-statement replacements for them. Collapse queries only when their number grows with the data, when they open a race, or when they sit on a hot path someone has measured. Two or three constant queries are not worth merging into one statement with a worse plan.
 
 ## Contents
 
 1. [Round trips that grow with data (#36)](#1-round-trips-that-grow-with-data-36)
-2. [Sibling-collection Cartesian joins (#37)](#2-sibling-collection-cartesian-joins-37)
-3. [Single-statement SQL replacements](#3-single-statement-sql-replacements)
+2. [Sibling-collection joins (#37)](#2-sibling-collection-joins-37)
+3. [Single-statement replacements](#3-single-statement-replacements)
 
 ## 1. Round trips that grow with data (#36)
 
-Three shapes make the query count or the transferred rows proportional to the data:
+The classic case is the N+1 read: a query per parent row in a `for` loop, a `Promise.all(ids.map(findOne))`, or a GraphQL or tRPC field resolver that queries once per item. Replace it with one bounded eager load, or one set-based query such as `where id = any($1)`.
 
-- **N+1 reads:** a query per parent row in a `for` loop, a `Promise.all(ids.map(findOne))`, or a GraphQL or tRPC field resolver that queries per item. Replace with one bounded eager load or one set-based query (`where id = any($1)`).
-- **Write loops:** an `insert` or `update` per row. Collapse into one batched statement (`createMany`, `bulkCreate`, multi-row `.values()`, `UNNEST`, `jsonb_to_recordset`), and note any ORM hooks or validations the batch bypasses.
-- **Filtering in JS:** fetching a whole table or a user's whole history, then filtering, sorting, or counting in memory. Push the predicate, `ORDER BY`, `LIMIT`, and aggregate into SQL; stream multi-megabyte exports.
+Writes have the same shape. An `insert` or `update` per row collapses into one batched statement: `createMany`, `bulkCreate`, a multi-row `.values()`, `UNNEST` or `jsonb_to_recordset`. A batch skips the ORM hooks and validations that run per row, so say which ones it bypasses.
 
-- **Find:** `await` on a query inside `for`, `forEach`, `map`, or a resolver; `.filter(` / `.sort(` / `.length` applied to a query result that had no `where` or `limit`.
-- **Clear:** Prisma `include` and Drizzle relational `with` batch relations into a constant number of `WHERE fk IN (...)` queries; loops over a small, bounded list (a handful of configured providers); and per-row writes that must call an external API per row anyway.
+Fetching a whole table, or a user's whole history, and then filtering, sorting or counting it in memory moves every row across the wire. Push the predicate, the `ORDER BY`, the `LIMIT` and the aggregate into SQL, and stream exports that run to megabytes.
 
-## 2. Sibling-collection Cartesian joins (#37)
+- **Find:** an `await` on a query inside a `for`, `forEach`, `map` or resolver; `.filter(`, `.sort(` or `.length` applied to a query result that had no `where` or `limit`.
+- **Clear:** Prisma's `include` and Drizzle's relational `with`, which load relations in a constant number of `WHERE fk IN (...)` queries; loops over a small, bounded list, such as a handful of configured providers; and per-row writes that must call an external API per row anyway.
 
-Flat `LEFT JOIN`s across two sibling to-many relations multiply rows: a user with 50 posts and 40 logins returns 2,000 rows. ORMs emit this from TypeORM multi-`relations`, Sequelize `include` of several `hasMany` without `separate: true`, and MikroORM `LoadStrategy.JOINED`. Split into separate queries, use `LATERAL`, or aggregate each collection in its own subquery (below).
+## 2. Sibling-collection joins (#37)
 
-- **Find:** Two or more to-many relations loaded in one ORM call with a joined strategy; hand-written SQL joining two child tables of the same parent.
+A flat `LEFT JOIN` across two to-many relations of the same parent multiplies their rows: a user with 50 posts and 40 logins comes back as 2,000 rows. ORMs produce this from TypeORM's multi-`relations` loads, Sequelize `include`s of several `hasMany` without `separate: true`, and MikroORM's `LoadStrategy.JOINED`. Split it into separate queries, use `LATERAL`, or aggregate each relation in its own subquery, as below.
 
-## 3. Single-statement SQL replacements
+- **Find:** two or more to-many relations loaded in one ORM call with a joined strategy; hand-written SQL that joins two child tables of the same parent.
 
-### Nested parent + children without N+1 or Cartesian multiplication
+## 3. Single-statement replacements
 
-Postgres (`LATERAL` + `jsonb_agg`, casting unbounded 64-bit IDs to `::text` for JS/JSON consumers):
+### A parent and its children in one query
+
+On Postgres, `LATERAL` and `jsonb_agg` return each child collection as one JSON array, with no N+1 and no multiplied rows. Unbounded 64-bit ids are cast to `::text` so JavaScript reads them exactly:
 
 ```sql
 select
@@ -56,11 +56,11 @@ left join lateral (
 where u.id = $1;
 ```
 
-Note on MySQL and SQLite: MySQL's `JSON_ARRAYAGG(...)` does not guarantee element ordering (sort in an outer query or app code if order matters); SQLite's `json_group_array(json_object(...))` over a `LEFT JOIN` yields `[{"id":null}]` on zero children unless wrapped in a correlated subquery or filtered with `FILTER (WHERE p.id IS NOT NULL)`.
+MySQL's `JSON_ARRAYAGG(...)` doesn't guarantee the order of its elements, so sort in an outer query or in the application when order matters. SQLite's `json_group_array(json_object(...))` over a `LEFT JOIN` returns `[{"id":null}]` for a parent with no children, unless it runs in a correlated subquery or adds `FILTER (WHERE p.id IS NOT NULL)`.
 
-### Multi-metric counts in one pass
+### Several counts in one pass
 
-Only combine counts when scanning the same table benefits from one pass — do not replace two selective index-only probes with a full table scan:
+Combine counts only when they scan the same table anyway. Two selective lookups that each use an index are cheaper than one full scan:
 
 ```sql
 -- Postgres: FILTER (WHERE ...)
@@ -70,12 +70,12 @@ select
 from posts;
 ```
 
-On MySQL 8+ (which lacks `FILTER`), use `SUM(published AND created_at >= ?)` and `SUM(NOT published)` (wrapped in `COALESCE(..., 0)` so an empty table returns `0` instead of `NULL`).
+MySQL has no `FILTER`. Use `SUM(published AND created_at >= ?)` and `SUM(NOT published)` instead, each wrapped in `COALESCE(..., 0)`, since `SUM` over an empty table returns `NULL`.
 
-### Fill-only-empty updates & optional JSON patches
+### Filling empty columns, and partial JSON updates
 
 ```sql
--- Atomic fill-only-empty without overwriting concurrent writers
+-- Fill only the empty columns, without overwriting a concurrent writer
 update orders
 set
   ships_on = coalesce(ships_on, $1),
@@ -85,7 +85,7 @@ where id = $3
 returning id, ships_on, receipt;
 ```
 
-When a Postgres `PATCH` needs omitted-key-keeps-current vs. explicit-JSON-`null`-clears semantics, `jsonb_populate_record` can do it in one statement — **only** with an explicit `SET (col1, col2)` allowlist and boundary validation, because `jsonb_populate_record` silently ignores mis-cased/unknown keys and coerces JSON numbers into text columns:
+A `PATCH` often needs two behaviors at once: a key the client leaves out keeps its value, and a key set to JSON `null` clears the column. On Postgres, `jsonb_populate_record` does both in one statement, but only with an explicit `SET (col1, col2)` list and validation at the boundary, because it ignores unknown and mis-cased keys without an error and coerces JSON numbers into text columns:
 
 ```sql
 update users u
@@ -97,15 +97,15 @@ where u.id = $2
 returning u.id, u.name, u.bio;
 ```
 
-### Set-based list membership & bulk inserts
+### Membership in a list, and bulk inserts
 
-Avoid dynamically generating `IN ($1, $2, ..., $5000)`, which busts prepared-statement caches and hits parameter limits. **Never `JOIN` directly against an unpacked list** — duplicate inputs like `[7, 7]` return duplicate rows; use `IN (SELECT ...)` or `EXISTS`:
+Don't generate `IN ($1, $2, ..., $5000)` with one placeholder per value. Each list length is a new statement to prepare, and long lists hit the driver's parameter limit. Don't `JOIN` against an unpacked list either, since duplicate inputs such as `[7, 7]` return duplicate rows; use `IN (SELECT ...)` or `EXISTS`:
 
 ```sql
--- Postgres: 1 array parameter, deduplicated membership semantics
+-- Postgres: one array parameter; duplicates in the input don't duplicate rows
 select id, email from users where id = any($1::bigint[]);
 
--- Postgres: 1-round-trip bulk insert (ON CONFLICT DO NOTHING RETURNING returns ONLY newly inserted rows)
+-- Postgres: a bulk insert in one round trip; RETURNING returns only the rows it inserted
 insert into posts (author_id, title)
 select p.author_id, p.title
 from jsonb_to_recordset($1::jsonb) as p(author_id bigint, title text)
@@ -113,10 +113,10 @@ on conflict (author_id, title) do nothing
 returning id;
 ```
 
-On MySQL and SQLite, unpack a single JSON array parameter inside `IN (SELECT ...)` so duplicate input values never duplicate output rows:
+On MySQL and SQLite, unpack one JSON array parameter inside `IN (SELECT ...)`, so duplicate input values don't duplicate output rows:
 
 ```sql
--- MySQL 8+: 1 JSON array parameter, duplicate-safe membership
+-- MySQL 8+: one JSON array parameter
 select u.id, u.email
 from users u
 where u.id in (
@@ -124,7 +124,7 @@ where u.id in (
   from json_table(?, '$[*]' columns (id bigint path '$')) as ids
 );
 
--- SQLite: 1 JSON array parameter, duplicate-safe membership
+-- SQLite: one JSON array parameter
 select u.id, u.email
 from users u
 where u.id in (
@@ -133,12 +133,12 @@ where u.id in (
 );
 ```
 
-### Gapless time-series buckets (`[PG]`)
+### Time-series buckets with no gaps
 
-Specify the reporting time zone explicitly (never rely on ambient session `TimeZone`), and exclude the upper bound to preserve half-open `[start, end)` semantics:
+On Postgres, `generate_series` produces every bucket, including the empty ones. Name the reporting time zone in the query rather than relying on the session's `TimeZone`, and exclude the upper bound so each range is half-open:
 
 ```sql
--- Postgres: daily buckets in a defined reporting timezone over [start_date, end_date)
+-- Postgres: daily buckets in a named time zone, over [start_date, end_date)
 with bounds as (
   select
     ($1::date)::timestamp as start_local,

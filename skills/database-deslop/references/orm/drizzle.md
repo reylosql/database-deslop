@@ -38,7 +38,7 @@ await db.delete(invoices).where(tenantId ? eq(invoices.tenantId, tenantId) : und
 
 ## 5. Migrations and `drizzle-kit` hazards
 
-- **Confirm the runner first.** Many repos keep `drizzle-kit` for `generate` and apply SQL with their own script; judge transaction scope from that script ([../migrations-and-ddl.md](../migrations-and-ddl.md#2-how-each-tool-wraps-migrations-in-transactions)).
+- **Confirm the runner first.** Many repos keep `drizzle-kit` for `generate` and apply SQL with their own script; judge transaction scope from that script ([../migrations-and-ddl.md](../migrations-and-ddl.md#2-how-each-tool-runs-migrations)).
 - **`drizzle-kit push` in production:** Flag `drizzle-kit push` in production deploy pipelines; it diffs live schema directly and can drop columns/tables. Production should run versioned SQL migrations (`drizzle-kit generate` + `migrate`).
 - **Interactive rename traps:** When renaming a column or table, `drizzle-kit generate` prompts whether it is a rename or create+drop; inspect the generated `.sql` file for unexpected `DROP COLUMN` + `ADD COLUMN` pairs that wipe existing data.
 - **SQLite rebuilds:** drizzle-kit emits `PRAGMA foreign_keys=OFF; ... DROP TABLE x; ALTER TABLE __new_x RENAME TO x; PRAGMA foreign_keys=ON;`. Inside the migrator's transaction both pragmas do nothing, so `DROP TABLE` on a referenced parent cascades into its children. Flag any pending migration that rebuilds a referenced table; the fix is turning `foreign_keys` off on the runner's connection before `migrate()` and running `PRAGMA foreign_key_check` after.

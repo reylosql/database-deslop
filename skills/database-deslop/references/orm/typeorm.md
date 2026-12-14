@@ -2,7 +2,7 @@
 
 *Verified: 2026-12-14 (TypeORM 0.3.31 and 1.1; Postgres, MySQL, SQLite)*
 
-Load this pack only when the repository uses `typeorm`.
+Load this pack when the repository uses `typeorm`.
 
 ## 1. `synchronize` (#15)
 
@@ -33,7 +33,7 @@ Plain-object find options ignore `undefined` properties, so `findOneBy({ id: und
 A query builder takes SQL fragments as strings, so `.where("email = '" + email + "'")`, `.orderBy(req.query.sort)` and `.addSelect(userExpr)` put their input into the SQL. Parameter names are shared across one builder: `.where("status = :s", { s: "open" }).andWhere("priority = :s", { s: "high" })` binds `"high"` in both places.
 
 - **Find:** `findOneBy(` and `findBy(` with optional values, and string concatenation or request values in `.where(`, `.orderBy(` and `.addSelect(`.
-- **Clear:** `invalidWhereValuesBehavior` set to throw on every `DataSource`; check it once and list #19 as cleared by tripwire for find options.
+- **Clear:** `invalidWhereValuesBehavior` set to throw on every `DataSource`; check it once and report #19 as enforced for find options.
 
 ## 4. Transactions and migrations (#13, #23, #27)
 

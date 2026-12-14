@@ -2,7 +2,7 @@
 
 *Verified: 2026-12-12 (`node:sqlite` and `DatabaseSync`, Node 24 to 26)*
 
-Load this pack only when the repository uses `node:sqlite`.
+Load this pack when the repository uses `node:sqlite`.
 
 ## 1. Defaults (#31)
 

@@ -34,7 +34,7 @@
 
 <br />
 
-Coding agents tend to enforce data rules in TypeScript, where a bulk update, a second client or a raw query goes straight past them. This skill has your agent put those rules in the database, and audits the code that is already there.
+Coding agents tend to enforce data rules in TypeScript, where a bulk update, a second client or a raw query never meets them. This skill has your agent put those rules in the database, and audits the code that is already there.
 
 It covers:
 
@@ -85,7 +85,7 @@ Audit this codebase's database layer with database-deslop and prioritize confirm
 Design the billing and webhook tables with database-deslop, including accept and reject SQL fixtures.
 ```
 
-In an audit, every table and migration a diff adds is held to the full modeling standard, and existing schema only to the rules that find defects. The report ends with a ledger of what was and wasn't checked. In design mode, the agent pairs each invariant with an accept and a reject SQL fixture, run on a scratch database with production's engine.
+In an audit, every table and migration a diff adds is held to the full modeling standard, and existing schema only to the rules whose violations are bugs rather than design choices. The report ends with a ledger of what was and wasn't checked. In design mode, the agent pairs each invariant with an accept and a reject SQL fixture, run on a scratch database with production's engine.
 
 <br />
 
@@ -170,7 +170,7 @@ In an audit, every table and migration a diff adds is held to the full modeling 
 
 ## Verification
 
-Validation and live SQL fixture tests run on zero-dependency Node:
+Both scripts run on plain Node, with no dependencies:
 
 ```sh
 node scripts/validate.mjs

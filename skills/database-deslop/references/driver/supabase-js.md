@@ -2,7 +2,7 @@
 
 *Verified: 2026-12-11 (`@supabase/supabase-js` 2.x over PostgREST; Postgres)*
 
-Load this pack only when the repository uses `@supabase/supabase-js` or calls PostgREST directly. RLS policies for these clients are in [../access-and-tenancy.md](../access-and-tenancy.md#supabase-and-postgrest).
+Load this pack when the repository uses `@supabase/supabase-js` or calls PostgREST directly. RLS policies for these clients are covered under [Supabase and PostgREST](../access-and-tenancy.md#supabase-and-postgrest).
 
 ## 1. No interactive transactions (#23)
 

@@ -1,6 +1,6 @@
 # Round Trips & Single-Statement SQL
 
-A query count that grows with the data is the most common way a correct page becomes a slow one. This guide covers those cases (Rules 36–37), and gives single-statement replacements for them. Two or three constant queries are not worth merging into one statement with a worse plan.
+A query count that grows with the data is the most common way a correct page becomes a slow one. Two or three constant queries are not worth merging into one statement with a worse plan.
 
 ## Contents
 
@@ -21,7 +21,7 @@ Fetching a whole table, or a user's whole history, and then filtering, sorting o
 
 ## 2. Sibling-collection joins (#37)
 
-A flat `LEFT JOIN` across two to-many relations of the same parent multiplies their rows: a user with 50 posts and 40 logins comes back as 2,000 rows. ORMs produce this from TypeORM's multi-`relations` loads, Sequelize `include`s of several `hasMany` without `separate: true`, and MikroORM's `LoadStrategy.JOINED`. Split it into separate queries, use `LATERAL`, or aggregate each relation in its own subquery, as below.
+A flat `LEFT JOIN` across two to-many relations of the same parent multiplies their rows: a user with 50 posts and 40 logins comes back as 2,000 rows. TypeORM's multi-`relations` loads, Sequelize `include`s of several `hasMany` without `separate: true`, and MikroORM's `LoadStrategy.JOINED` all produce this. Split it into separate queries, use `LATERAL`, or aggregate each relation in its own subquery, as below.
 
 - **Find:** two or more to-many relations loaded in one ORM call with a joined strategy; hand-written SQL that joins two child tables of the same parent.
 
@@ -60,7 +60,7 @@ MySQL's `JSON_ARRAYAGG(...)` doesn't guarantee the order of its elements, so sor
 
 ### Several counts in one pass
 
-Combine counts only when they scan the same table anyway. Two selective lookups that each use an index are cheaper than one full scan:
+Combine counts only when they scan the same table anyway, since two selective lookups that each use an index are cheaper than one full scan. When they do, one pass is enough:
 
 ```sql
 -- Postgres: FILTER (WHERE ...)
@@ -99,7 +99,7 @@ returning u.id, u.name, u.bio;
 
 ### Membership in a list, and bulk inserts
 
-Don't generate `IN ($1, $2, ..., $5000)` with one placeholder per value. Each list length is a new statement to prepare, and long lists hit the driver's parameter limit. Don't `JOIN` against an unpacked list either, since duplicate inputs such as `[7, 7]` return duplicate rows; use `IN (SELECT ...)` or `EXISTS`:
+Don't generate `IN ($1, $2, ..., $5000)` with one placeholder per value. Each list length is a new statement to prepare, and long lists hit the driver's parameter limit. Don't `JOIN` against an unpacked list either, since duplicate inputs like `[7, 7]` return duplicate rows. Use `IN (SELECT ...)` or `EXISTS`, or on Postgres, one array parameter:
 
 ```sql
 -- Postgres: one array parameter; duplicates in the input don't duplicate rows

@@ -2,7 +2,7 @@
 
 *Verified: 2026-12-14 (Kysely 0.27 to 0.29; Postgres, MySQL, SQLite)*
 
-Load this pack only when the repository uses `kysely`.
+Load this pack when the repository uses `kysely`.
 
 ## 1. A discarded `.where()` (#17, #19)
 

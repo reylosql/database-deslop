@@ -2,7 +2,7 @@
 
 *Verified: 2026-12-14 (Prisma 6 and 7; Postgres, MySQL, SQLite)*
 
-Load this pack only when the repository uses `@prisma/client` or `prisma`.
+Load this pack when the repository uses `@prisma/client` or `prisma`.
 
 ## 1. Filters that drop on `undefined` (#19)
 
@@ -15,9 +15,7 @@ await prisma.invoice.deleteMany({
 });
 ```
 
-Inside a relation filter the effect depends on how the filter is written. With `teamId` undefined, `{ OR: [{ userId }, { parent: { is: { teamId } } }] }` matches every row that has a parent, while the shorthand `{ parent: { teamId } }` in the same `OR` drops out of it and narrows the query to `userId`. Read the SQL with `log: ["query"]` before calling a nested case confirmed.
-
-Validate the values that scope a query into required ones before building it, add an optional branch only when its value exists, and use `Prisma.skip` to leave a field out on purpose. A home-grown guard, such as an `$extends` extension that rejects `undefined` in `updateMany` and `deleteMany`, covers only the operations and depths it inspects, and only on the client that installs it. Never pass a request body to `where:` or `data:` ([access-and-tenancy.md](../access-and-tenancy.md#3-missing-filter-values-19)).
+Relation filters behave differently depending on how they're written, which [access-and-tenancy.md](../access-and-tenancy.md#3-missing-filter-values-19) shows with the same `teamId`. Parse the scoping values into required ones before the query, add an optional branch only when its value exists, and use `Prisma.skip` to leave a field out on purpose.
 
 - **Find:** `previewFeatures` in the `generator client` block, to see whether `strictUndefinedChecks` is on; then `where:` fields fed from optional properties, query parameters or nullable session fields; and every `new PrismaClient(` and the extensions each installs.
 - **Clear:** A value a schema parser has already made required.
@@ -28,13 +26,13 @@ Validate the values that scope a query into required ones before building it, ad
 
 ## 3. Transactions and guarded writes (#23, #24, #27, #30)
 
-Inside `prisma.$transaction(async (tx) => ...)`, every query goes through `tx`. A callback that takes no parameter, `$transaction(async () => ...)`, runs nothing in the transaction.
+Inside `prisma.$transaction(async (tx) => ...)`, run every query through `tx`. A callback with no parameter, `$transaction(async () => ...)`, can only use the outer `prisma` client, so nothing in it is part of the transaction.
 
-An interactive transaction waits 2 seconds for a connection (`maxWait`) and runs for at most 5 (`timeout`). An HTTP call inside it, such as Stripe or an email API, holds a connection for the call's whole length and throws `P2028` under load. Whatever the callback wrote through the outer client has already committed when it throws.
+An interactive transaction waits up to 2 seconds for a connection (`maxWait`), then has 5 seconds to finish (`timeout`). An HTTP call inside it, to Stripe or an email API, holds the connection for as long as the call takes, and under load the transaction times out with `P2028`. By then, anything the callback wrote through the outer client instead of `tx` has already committed.
 
-`prisma.x.update({ where: { id, status: "pending" } })` throws `P2025` when the precondition no longer holds, and `updateMany` returns `{ count }` for the same check. A flag read earlier in the handler is not a guard; put it in the `where`.
+Put a precondition in the write itself. `prisma.x.update({ where: { id, status: "pending" } })` throws `P2025` if the row is no longer pending, and `updateMany` returns `{ count }` for the same check. A flag read earlier in the handler doesn't count.
 
-Every `upsert` needs a real `@unique` or `@@unique` behind it. Where Prisma falls back to reading and then inserting, two concurrent first inserts collide with `P2002`, which the caller has to retry.
+Every `upsert` needs a `@unique` or `@@unique` behind it. When Prisma can't use the database's own upsert, it reads and then inserts, and two concurrent first inserts collide with `P2002`, which the caller has to retry.
 
 - **Find:** `$transaction(async () =>`, `prisma.` inside a `tx` callback, `fetch(` or an SDK call inside `$transaction`, and `upsert(` on fields with no unique constraint.
 
@@ -50,7 +48,11 @@ The Better Auth and Auth.js CLIs generate Prisma models with the library's `inde
 
 `relationMode = "prisma"`, common on PlanetScale and Vitess, creates no foreign keys at all. `onDelete` actions then run only for deletes made through Prisma Client, so raw SQL, other clients and the database console leave orphans. Require an `@@index` on each relation scalar, and report the setting once, at the datasource, rather than once per relation.
 
-A schema may be a folder (`prisma/schema/*.prisma`), so find the `generator` and `datasource` blocks by searching, not by path. `DateTime` maps to `timestamp(3)` on Postgres, a zoneless type, unless declared `@db.Timestamptz(3)`, and to `DATETIME(3)` on MySQL. That default isn't a defect in existing schema, but a new instant column in a diff should use `@db.Timestamptz`. The pool's size comes from `connection_limit` and `pool_timeout` in the URL, not from a `max` option.
+A schema may be a folder (`prisma/schema/*.prisma`), so find the `generator` and `datasource` blocks by searching, not by path.
+
+`DateTime` maps to `timestamp(3)` on Postgres, a zoneless type, unless declared `@db.Timestamptz(3)`, and to `DATETIME(3)` on MySQL. That default isn't a defect in existing schema, but a new instant column in a diff should use `@db.Timestamptz`.
+
+The pool's size comes from `connection_limit` and `pool_timeout` in the URL, not from a `max` option.
 
 An invariant kept in a `$extends` query extension, such as a soft-delete filter or an idempotency check, holds only for the operations it intercepts on the client that installs it ([modeling-and-primitives.md](../modeling-and-primitives.md#1-invariants-in-the-schema-1)).
 

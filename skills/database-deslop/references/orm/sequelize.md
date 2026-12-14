@@ -2,7 +2,7 @@
 
 *Verified: 2026-12-12 (Sequelize 6.37, `sequelize-typescript` 2; Postgres, MySQL, SQLite)*
 
-Load this pack only when the repository uses `sequelize`.
+Load this pack when the repository uses `sequelize`.
 
 ## 1. Transactions and retries (#23, #28)
 

@@ -2,7 +2,7 @@
 
 *Verified: 2026-12-14 (`postgres` 3.x and 4.2)*
 
-Load this pack only when the repository uses `postgres` (`postgres.js`).
+Load this pack when the repository uses `postgres` (`postgres.js`).
 
 ## 1. Raw SQL and transactions (#20, #23)
 
@@ -22,4 +22,4 @@ Like `pg`, `postgres.js` returns `int8` and `numeric` as strings unless custom `
 
 `postgres(url, { connection: { TimeZone: "UTC", statement_timeout: 10000, idle_in_transaction_session_timeout: 30000 } })` sends server settings as startup parameters. PgBouncer refuses startup parameters it doesn't know unless `ignore_startup_parameters` lists them; behind it, set them per transaction with `SET LOCAL`. Set `idle_timeout` and `max_lifetime` so connections are replaced after a failover.
 
-- **Clear:** No `prepare: false` on Hyperdrive.
+- **Clear:** A missing `prepare: false` on Hyperdrive.

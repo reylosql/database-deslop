@@ -2,7 +2,7 @@
 
 *Verified: 2026-12-14 (drizzle-orm 0.45 and drizzle-kit; Postgres, MySQL, SQLite)*
 
-Load this pack only when the repository uses `drizzle-orm` or `drizzle-kit`.
+Load this pack when the repository uses `drizzle-orm` or `drizzle-kit`.
 
 ## 1. Filters that drop on `undefined` (#19)
 
@@ -42,7 +42,7 @@ Many repositories keep `drizzle-kit` for `generate` and apply the SQL with a scr
 
 Drizzle's `migrate()` wraps every pending migration in one transaction, not one per file: on Postgres, and with a deferred `BEGIN` on the synchronous SQLite migrator. One failure rolls back the whole batch, and Postgres refuses `CREATE INDEX CONCURRENTLY` inside it. Some repositories end the transaction partway through a file with `COMMIT;` and `--> statement-breakpoint`. Everything after that line runs outside any transaction, so it has to be safe to run twice and to find an `INVALID` index left by a failed build; otherwise, run concurrent builds as a separate step. `migrate()` takes no lock, so two deploys that start together can both apply the same pending files.
 
-When a column or table is renamed, `drizzle-kit generate` asks whether it's a rename or a drop and a create. Read the generated SQL for a `DROP COLUMN` and `ADD COLUMN` pair that loses the column's data. `drizzle-kit push` compares the live schema directly and can drop columns and tables, so it never runs in a production deploy; production applies versioned migrations from `drizzle-kit generate`.
+When a column or table is renamed, `drizzle-kit generate` asks whether it's a rename or a drop and a create. Read the generated SQL for a `DROP COLUMN` and `ADD COLUMN` pair that loses the column's data. `drizzle-kit push` compares the live schema directly and can drop columns and tables, so keep it out of production deploys, which apply versioned migrations from `drizzle-kit generate`.
 
 `pgPolicy`, `.enableRLS()` and `pgView` declare Postgres RLS policies and views in the schema. Exclusion constraints, triggers, `NOT VALID` constraints and data backfills go in a custom migration from `drizzle-kit generate --custom`.
 

@@ -2,7 +2,7 @@
 
 *Verified: 2026-12-12 (`@libsql/client` 0.18, Turso and libSQL)*
 
-Load this pack only when the repository uses `@libsql/client`.
+Load this pack when the repository uses `@libsql/client`.
 
 ## 1. Transactions and batches (#23, #24, #27)
 

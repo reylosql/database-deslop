@@ -2,7 +2,7 @@
 
 *Verified: 2026-12-14 (`mysql2` 3.26 and `mysql2/promise`)*
 
-Load this pack only when the repository uses `mysql2`.
+Load this pack when the repository uses `mysql2`.
 
 ## 1. Decoding (#7, #11)
 

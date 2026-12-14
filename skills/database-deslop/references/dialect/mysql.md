@@ -83,13 +83,13 @@ Store instants as UTC `DATETIME(6)` with `DEFAULT (UTC_TIMESTAMP(6))`; `TIMESTAM
 
 Triggers don't fire for rows that `ON DELETE CASCADE` deletes, so archive cascaded children explicitly in a transaction.
 
-An explicit `sql_mode=''`, a `utf8mb3` column or a MyISAM table loses 4-byte UTF-8, turns invalid dates into `'0000-00-00'`, or ignores foreign keys and transactions. MySQL 8's defaults are strict, `utf8mb4` and InnoDB, so look for overrides in the driver options and in `information_schema`.
+Three overrides undo MySQL 8's safe defaults: `sql_mode=''` turns invalid dates into `'0000-00-00'`, a `utf8mb3` column can't store 4-byte characters such as emoji, and a MyISAM table ignores foreign keys and transactions. Look for them in the driver options and in `information_schema`.
 
 ## 2. Migrations (#13, #14)
 
-MySQL's online DDL comes in three algorithms. `ADD COLUMN` at the end of the table can be `ALGORITHM=INSTANT` from 8.0.12, and `ADD COLUMN` anywhere and `DROP COLUMN` from 8.0.29. Adding a foreign key to an existing table, changing a column's type or collation incompatibly, and removing an `ENUM` member still copy the table or block writes; `ALGORITHM=COPY` rebuilds the table and blocks writes throughout.
+MySQL runs an `ALTER TABLE` with one of three algorithms: `INSTANT` changes only metadata, `INPLACE` works inside the storage engine and usually lets writes continue, and `COPY` copies the table and blocks writes until it's done. `ADD COLUMN` at the end of the table can be `ALGORITHM=INSTANT` from 8.0.12, and `ADD COLUMN` anywhere and `DROP COLUMN` from 8.0.29. Adding a foreign key to an existing table, changing a column's type or collation incompatibly, and removing an `ENUM` member still copy the table or block writes.
 
-Pin the algorithm on the production statement, as in `ALTER TABLE orders ADD INDEX ..., ALGORITHM=INPLACE`, so MySQL fails instead of quietly falling back to `COPY`. Add `LOCK=NONE` only when no supported server is Galera-based: Percona XtraDB Cluster and MariaDB Galera refuse `LOCK=NONE` on every in-place `ALTER` (TryGhost/Ghost#33689), and without a `LOCK` clause MySQL takes the weakest lock the algorithm allows anyway. Never turn off `foreign_key_checks` just to get `INPLACE`. Check migration helpers for a `COPY` default.
+Pin the algorithm on the production statement, as in `ALTER TABLE orders ADD INDEX ..., ALGORITHM=INPLACE`, so MySQL fails instead of quietly falling back to `COPY`. Add `LOCK=NONE` only when no supported server is Galera-based: Percona XtraDB Cluster and MariaDB Galera refuse `LOCK=NONE` on every in-place `ALTER` (Ghost ran into this in TryGhost/Ghost#33689), and without a `LOCK` clause MySQL takes the weakest lock the algorithm allows anyway. Never turn off `foreign_key_checks` just to get `INPLACE`. Check migration helpers for a `COPY` default.
 
 MySQL commits the open transaction before and after every DDL statement, so a migration file that fails on its second statement leaves the first applied for good; keep risky DDL in migrations of its own. One ORM column definition can compile to several `ALTER`s, such as a column and then its unique index or foreign key in Knex, each committed separately. A rerun guard that checks only for the column then skips the index after a failure between them; put the clauses in one `ALTER`.
 
@@ -97,11 +97,15 @@ MySQL commits the open transaction before and after every DDL statement, so a mi
 
 ## 3. Concurrency (#24, #26)
 
-InnoDB defaults to `REPEATABLE READ`. An `UPDATE` or `DELETE` whose predicate has no index scans and locks every row it examines, along with the gaps between index entries, and `SELECT ... FOR UPDATE` on rows that don't exist and `INSERT ... ON DUPLICATE KEY UPDATE` take gap locks that often deadlock. Index write predicates, retry `1213` around the whole transaction, and look at lock waits under concurrent load.
+InnoDB defaults to `REPEATABLE READ`, and locks more than people expect. An `UPDATE` or `DELETE` whose predicate has no index locks every row it scans, and the gaps between index entries. `SELECT ... FOR UPDATE` on rows that don't exist, and `INSERT ... ON DUPLICATE KEY UPDATE`, take gap locks too, and those often deadlock. Index the predicates of writes, retry the whole transaction on `1213`, and watch lock waits under concurrent load.
 
 A deadlock (`1213`) rolls back the whole transaction, while a lock-wait timeout (`1205`) rolls back only the statement, unless `innodb_rollback_on_timeout` is on. Code that catches a deadlock inside a transaction and carries on runs every later statement in autocommit, outside its locks, and its `COMMIT` commits nothing; rethrow database errors caught inside a transaction.
 
-Under `REPEATABLE READ`, a `SELECT COUNT(*)` after your own insert doesn't see another transaction's uncommitted insert, so inserting and then counting doesn't hold a cap. Lock the parent row first (`SELECT ... FROM workspaces WHERE id = ? FOR UPDATE`). Append to a JSON array column in SQL, with `JSON_ARRAY_APPEND(COALESCE(col, JSON_ARRAY()), '$', CAST(? AS JSON))`, rather than reading it, changing it in JavaScript and writing it back. `GET_LOCK()` is a session lock: release it in `finally`, and never rely on it behind a pooler that hands sessions around.
+Under `REPEATABLE READ`, a `SELECT COUNT(*)` after your own insert doesn't see another transaction's uncommitted insert, so inserting and then counting doesn't hold a cap. Lock the parent row first (`SELECT ... FROM workspaces WHERE id = ? FOR UPDATE`).
+
+Append to a JSON array column in SQL, with `JSON_ARRAY_APPEND(COALESCE(col, JSON_ARRAY()), '$', CAST(? AS JSON))`, rather than reading it, changing it in JavaScript and writing it back.
+
+`GET_LOCK()` is a session lock: release it in `finally`, and never rely on it behind a pooler that hands sessions around.
 
 ## 4. Queries (#32, #34)
 

@@ -1,6 +1,6 @@
 # Access, Tenancy & Raw SQL
 
-The application decides who may read or write a row, but each query has to carry that decision. A query by id that isn't scoped to the session is an access-control bug, unless something earlier in the same request authorized that id. This guide covers scoping by-id access, identifying tenants, filters that disappear, raw SQL, and the schema-level guarantees that back them up: composite foreign keys and Postgres RLS (Rules 17–22).
+The application decides who may read or write a row, but each query has to carry that decision. A query by id that isn't scoped to the session is an access-control bug, unless something earlier in the same request authorized that id.
 
 ## Contents
 
@@ -29,7 +29,7 @@ const credential = await prisma.credential.findFirst({
 });
 ```
 
-In SQL, read the tenant from the session, never from the request:
+In SQL:
 
 ```sql
 update documents
@@ -41,7 +41,7 @@ returning id;
 
 A cache in front of a correctly scoped query leaks just as badly if its key leaves out the tenant: it serves one tenant's rows to the next ([runtime/runtimes.md](runtime/runtimes.md)).
 
-Rows keyed by a device credential, such as a push endpoint, an FCM token or a device key, have to follow the session. Move the row to whichever user registers the credential, delete it at sign-out, and check the client's idea of whether notifications are on against the server. Otherwise the next person to sign in on a shared device gets the previous person's notifications.
+A row keyed by a device credential, like a push token, belongs to whoever is signed in on that device now. Move it when a different user registers the same credential, delete it at sign-out, and don't trust the app's own idea of whether notifications are on. Otherwise the next person to sign in on a shared phone gets the last person's notifications.
 
 - **Find:**
   - `where: { id`, `where id = $` and `.where(eq(x.id, …))` in updates and deletes
@@ -51,7 +51,7 @@ Rows keyed by a device credential, such as a push endpoint, an FCM token or a de
 
 ## 2. Tenant identity (#18)
 
-Logins, slugs and names can be renamed, transferred and reused. A lookup by name can land on a stale row that still belongs to the previous owner:
+A login, slug or name can change hands. A lookup by one can land on a stale row that still belongs to the previous owner:
 
 ```sql
 -- Bad: neither name is unique, and an uninstalled account keeps its row
@@ -70,28 +70,25 @@ where r.provider_id = $1 and a.provider_id = $2;
 
 Matching the repository's id alone isn't enough. A transferred repository keeps its id, so until its row is moved to the new owner, the id still leads to the old one. Match the owner's immutable id as well.
 
-- **Find:** `limit 1` or `findFirst` over a `name`, `login`, `slug`, `email` or `domain`; token claims such as `repository` or `owner` used where `repository_id` and `repository_owner_id` exist.
+- **Find:** `limit 1` or `findFirst` over a `name`, `login`, `slug`, `email` or `domain`; GitHub Actions OIDC claims like `repository` or `owner` used where `repository_id` and `repository_owner_id` exist.
 - **Clear:** A lookup on a uniquely constrained column whose values the provider guarantees never to reuse.
 
 ## 3. Missing filter values (#19)
 
-A filter value that is missing should fail the request, not drop the condition. Most TypeScript query layers can drop a condition without an error:
+If a value that scopes a query is missing, the query should fail, not quietly lose that condition. Several TypeScript query layers do the second.
 
-- Prisma treats `undefined` as "leave this filter out" unless `strictUndefinedChecks` is on. With `teamId` undefined, `findFirst({ where: { id, teamId } })` finds the row by `id` alone, and `updateMany({ where: { teamId } })` updates every row. Inside a relation filter the result depends on the shape: `{ OR: [{ userId }, { parent: { is: { teamId } } }] }` matches every row that has a parent, while the shorthand `{ parent: { teamId } }` in the same `OR` drops out of it. Log the SQL (`log: ["query"]`) before calling a nested case confirmed.
-- Drizzle drops `.where(undefined)`, and `and(undefined, undefined)` returns `undefined`.
-- Kysely's builders are immutable, so a `.where()` whose result is thrown away never applies.
-- MikroORM with `ignoreUndefinedInQuery: true` removes `undefined` keys at every depth, on writes too. A helper that compiles the `WHERE` and adds it only when it is non-empty then updates or deletes the whole table.
-- Knex refuses `undefined`, but compiles `.where(col, null)` to `IS NULL`.
-- A home-grown guard, such as an extension that rejects `undefined` in `deleteMany`, covers only the operations and depths it inspects, and only on the client that installs it.
+Prisma reads `undefined` as "no filter" unless `strictUndefinedChecks` is on. With `teamId` undefined, `findFirst({ where: { id, teamId } })` finds the row by `id` alone, and `updateMany({ where: { teamId } })` updates every row in the table. Relation filters are harder to predict: in `{ OR: [{ userId }, { parent: { is: { teamId } } }] }` the second branch matches every row that has a parent, while the shorthand `{ parent: { teamId } }` simply disappears from the `OR`. When in doubt, turn on query logging (`log: ["query"]`) and read the SQL.
 
-Validate the values that scope a query into required ones before building it:
+The others have their own versions. Drizzle ignores `.where(undefined)`, and `and(undefined, undefined)` is itself `undefined`. MikroORM's `ignoreUndefinedInQuery: true` strips `undefined` keys at any depth, in updates and deletes too, so a helper that adds a `WHERE` only when it has something in it ends up touching the whole table. Kysely won't drop anything for you, but its builders are immutable, so forgetting to use the result of `.where()` has the same effect. Knex rejects `undefined` outright; its catch is that `.where(col, null)` becomes `IS NULL`.
+
+A guard of your own, like an extension that refuses `undefined` in `deleteMany`, helps, but only for the operations and nesting it checks, and only on the clients that load it. The real fix is to parse the scoping values before building the query, so a missing one throws:
 
 ```ts
-const teamId = z.number().parse(input.teamId); // throws instead of widening the query
+const teamId = z.number().parse(input.teamId);
 await prisma.eventType.updateMany({ where: { teamId }, data: { hidden: true } });
 ```
 
-Never pass a request body to `where:` or `data:`. `where: req.body` accepts operator objects, such as `{ "apiKey": { "not": "" } }`, and `data: req.body` lets a caller set `role` or `tenantId`.
+A related mistake is passing a request body straight to `where:` or `data:`. In `where`, a caller can send an operator object like `{ "apiKey": { "not": "" } }`; in `data`, they can set `role` or `tenantId`.
 
 - **Find:**
   - optional chaining or `?:` feeding a `where:`
@@ -200,6 +197,10 @@ Cover every operation the client performs. `.upsert()` is `INSERT ... ON CONFLIC
 
 ## 7. Schema per tenant
 
-Giving each tenant its own schema moves tenancy from `WHERE` clauses to `search_path`, and brings failures of its own. Derive the schema's name from the tenant's immutable id, never from a slug or from the request (#18, #20), and never set `search_path` from request data. A shared schema beside the tenants' schemas, holding users, billing or metadata, still needs the row-level rules in this guide. A write that spans the shared schema and a tenant's schema is one unit of work (#23), even when the two go through different pools or data sources. DDL runs once per tenant: a migration that takes a lock per schema takes as many locks as there are tenants, and catalog queries over every schema grow with the tenant count.
+Giving each tenant its own schema moves tenancy from `WHERE` clauses to `search_path`, and brings failures of its own. Derive the schema's name from the tenant's immutable id, never from a slug or from the request (#18, #20), and never set `search_path` from request data.
+
+A shared schema beside the tenants' schemas, holding users, billing or metadata, still needs the row-level rules in this guide. A write that spans the shared schema and a tenant's schema is one unit of work (#23), even when the two go through different pools or data sources.
+
+DDL runs once per tenant: a migration that takes a lock per schema takes as many locks as there are tenants, and catalog queries over every schema grow with the tenant count.
 
 - **Find:** `search_path` or `SET SCHEMA` built from a request value, a schema name built from a slug, and writes that touch the shared schema and a tenant's schema through two clients.

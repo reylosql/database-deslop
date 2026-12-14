@@ -1,6 +1,6 @@
 # Migrations, DDL Safety & Dev/CI Parity
 
-A migration can be correct and still take a site down, by holding a lock too long or by dropping a column that running code still reads. This guide covers writing migrations, reviewing pending ones, running DDL against Postgres tables that are in use, and testing against a database that matches production (Rules 12–16). MySQL and SQLite traps are in [dialect/mysql.md](dialect/mysql.md) and [dialect/sqlite.md](dialect/sqlite.md).
+A migration can be correct and still take a site down, by holding a lock too long or by dropping a column that running code still reads. MySQL and SQLite traps are in [dialect/mysql.md](dialect/mysql.md) and [dialect/sqlite.md](dialect/sqlite.md).
 
 For Rails, the [`strong_migrations`](https://github.com/ankane/strong_migrations) README and GitLab's ["Avoiding downtime in migrations"](https://docs.gitlab.com/development/database/avoiding_downtime_in_migrations/) cover the same ground, and both are worth reading whole.
 
@@ -16,7 +16,7 @@ For Rails, the [`strong_migrations`](https://github.com/ankane/strong_migrations
 
 ## 1. Custom SQL migrations (#12)
 
-ORM schema languages, such as `schema.prisma`, Drizzle's `schema.ts` and TypeORM's entities, often can't declare `CHECK` constraints, partial or expression indexes, generated columns, exclusion constraints, domains, views, triggers, RLS policies or SQLite's `STRICT` tables. An agent that can't express an invariant in the schema language tends to drop it. Write it in a custom SQL migration instead:
+ORM schema languages, like `schema.prisma`, Drizzle's `schema.ts` and TypeORM's entities, often can't declare `CHECK` constraints, partial or expression indexes, generated columns, exclusion constraints, domains, views, triggers, RLS policies or SQLite's `STRICT` tables. When the schema language can't express an invariant, the usual mistake is to leave it out. Write it in a custom SQL migration instead:
 
 | Tool | `CHECK` / partial unique index | Generated column | Views, triggers, RLS |
 | --- | --- | --- | --- |
@@ -53,11 +53,16 @@ Current Prisma versions split each `migration.sql` into statements and run them 
 
 On SQLite, Drizzle's migrator opens one deferred `BEGIN` for the batch, so a `PRAGMA foreign_keys` line in a migration does nothing, and `PRAGMA journal_mode = wal` fails the batch. On Postgres, some repositories end the migrator's transaction partway through a file with `COMMIT;` and a statement breakpoint so that `CONCURRENTLY` can run. Everything after that line runs outside any transaction and has to be safe to run twice.
 
-Many repositories generate migrations with `drizzle-kit` or `prisma` and apply them with a script of their own, such as a `migrate.mjs` or an upgrade command. Confirm which tool applies them before relying on the table. For a custom runner, read the script and note whether it uses one transaction per file or per batch, whether data steps run outside the transaction, and whether it sets `lock_timeout`. Check whether a `catch` records a file as applied when it sees an "already exists" error (`42P07`, `42710`), which skips the rest of that file without a trace, and whether two deploys can run it at once; take `pg_advisory_lock` around the whole sequence.
+Many repositories generate migrations with `drizzle-kit` or `prisma` and apply them with a script of their own, like a `migrate.mjs` or an upgrade command, so find out which one applies them before using the table above. For a custom runner, read the script for four things:
+
+- one transaction per file or one per batch, and whether data steps run outside it
+- whether it sets `lock_timeout`
+- a `catch` that records a file as applied when it sees "already exists" (`42P07`, `42710`), which skips the rest of that file without a word
+- whether two deploys can run it at once; if they can, take `pg_advisory_lock` around the whole run
 
 ## 3. Reviewing pending DDL (#13)
 
-First decide which migrations are pending. With database access, compare the migration table (`_prisma_migrations`, `__drizzle_migrations`, `kysely_migration`, `supabase_migrations.schema_migrations`) with the files. Migrations applied by hand before merge, from a SQL editor or an MCP tool, may be recorded under another version or not at all, and a filename dated in the future reorders every migration after it. Without database access, the files a diff adds are pending, and a branch that deploys on merge has applied everything already on it. Say which method you used. Four cases need more care:
+First decide which migrations are pending. With database access, compare the migration table (`_prisma_migrations`, `__drizzle_migrations`, `kysely_migration`, `supabase_migrations.schema_migrations`) with the files. Migrations applied by hand before merge, from a SQL editor or another tool, may be recorded under another version or not at all, and a filename dated in the future reorders every migration after it. Without database access, the files a diff adds are pending, and a branch that deploys on merge has applied everything already on it. Say which method you used. Four cases need more care:
 
 - A PR that is already merged, or whose migrations were applied by hand before merge, is judged as of the PR, and its fixes go in new migrations.
 - Software that users upgrade themselves, such as a self-hosted app or a release train, still has installs that haven't run a merged migration. Judge that migration as pending, and put fixes in the migration helpers or in a later migration that repairs the state.
@@ -70,7 +75,7 @@ Narrowing a type can lose data without an error. `timestamptz` to `date`, or `nu
 
 Some changes rewrite the whole table under an `ACCESS EXCLUSIVE` lock: an incompatible type change such as `integer` to `bigint`, a volatile default on a column with existing rows, `timestamp(3)` to `timestamptz(3)`, and adding a `STORED` generated column. For the last, use a `VIRTUAL` column on Postgres 18 if it needn't be indexed, or expand and contract.
 
-Converting a `timestamp` column to `timestamptz` rewrites nothing when the session's `TimeZone` is UTC, as below, and the result is right only if every existing value really is UTC. Use plain `timestamptz` or `timestamptz(6)`; `timestamptz(3)` forces a rewrite. Indexes on the column are still rebuilt under the `ACCESS EXCLUSIVE` lock:
+Converting `timestamp` to `timestamptz` is the exception: it rewrites nothing if the session's `TimeZone` is UTC, and the result is right only if every stored value really is UTC. Convert to plain `timestamptz` or `timestamptz(6)`, since `timestamptz(3)` forces a rewrite. The column's indexes are still rebuilt under the `ACCESS EXCLUSIVE` lock, so set a `lock_timeout`:
 
 ```sql
 begin;
@@ -99,16 +104,18 @@ end $$;
 
 An enum value added with `ALTER TYPE ... ADD VALUE` can't be used in the same transaction; the statement that tries fails with `55P04`. Add enum values in their own migration.
 
-Check a pending backfill against [Backfills](#backfills).
+Changing the type of a column that a view reads fails unless the migration drops the view and creates it again.
 
-Changing the type of a column that a view reads fails unless the migration drops the view and creates it again. Postgres can't partition an existing table in place, so plan a copy and a cutover rather than accept a generated `DROP TABLE` and `CREATE TABLE`.
+Postgres can't partition an existing table in place, so plan a copy and a cutover rather than accept a generated `DROP TABLE` and `CREATE TABLE`.
 
 - **Find:** in pending migration SQL:
   - a `drop column` beside an `add column` of a similar name
   - `alter column ... type` to a narrower type, and `add column ... generated always as (...) stored`
   - `if not exists` on `add constraint`, `create policy` or `create type`
   - `alter type ... add value` followed by a use of the new value in the same file
-- **Clear:** An applied migration can still leave state worth reporting as a lead: an `INVALID` index from a failed concurrent build (`select indexrelid::regclass from pg_index where not indisvalid`), or a `NOT VALID` constraint that was never validated (`select conname from pg_constraint where not convalidated`).
+  - a pending backfill that breaks the rules in [Backfills](#backfills)
+
+An applied migration is past review, but the state it left behind isn't. An `INVALID` index from a failed concurrent build (`select indexrelid::regclass from pg_index where not indisvalid`), or a `NOT VALID` constraint that was never validated (`select conname from pg_constraint where not convalidated`), is a lead to report.
 
 ## 4. DDL on live Postgres tables (#14)
 
@@ -158,7 +165,7 @@ limit 20;
 To tighten a constraint on a large table in use:
 
 1. Deploy writers that no longer produce rows that violate it.
-2. Repair the violations those queries find in committed batches, outside the DDL transaction, with a repair the data can justify. Never invent or zero out financial or domain values.
+2. Repair what those queries find, in committed batches outside the DDL transaction. Fix each row from data that says what it should be; where nothing does, ask whoever owns the data rather than writing a zero or a made-up amount.
 3. Add the constraint as `NOT VALID`, with a short `lock_timeout`.
 4. Run the violation query again, and repair the rows written before step 3. Until such a row is repaired, the `CHECK` makes any update to it fail, even one that doesn't touch the checked column. A `NOT VALID` foreign key isn't checked again on updates to other columns.
 5. Run `VALIDATE CONSTRAINT`.
@@ -203,7 +210,7 @@ The old release keeps serving traffic while migrations deploy. Don't drop a colu
 6. Switch reads to the new column, and retire the old writers.
 7. In a later deploy, once no running code refers to it, drop the old column.
 
-A release that adds an enum value ships it in the application before the migration adds it to the database. In between, a query that lists every value, such as `In(Object.values(Status))` or `= ANY($1::status[])`, fails with `22P02`, and during a rolling deploy the old code reads rows that hold the new value. Add the value one release before anything writes it, compare as `::text` where the list comes from the application's enum, and give exhaustive `switch`es a safe default.
+An enum value takes two releases to add. If the application starts using it before the migration adds it to the database, a query that lists every value, like `In(Object.values(Status))` or `= ANY($1::status[])`, fails with `22P02`. And during a rolling deploy, old code reads rows that already hold the new value. Add the value one release before anything writes it, compare as `::text` where the list comes from the application's enum, and give exhaustive `switch`es a safe default.
 
 To change a JSON Schema or enum `CHECK` on a table in use, widen it first so it accepts both the old and new shapes. Deploy readers that accept both, switch the writers to the new shape and backfill the old rows, then tighten the `CHECK` in a later migration.
 
@@ -217,7 +224,7 @@ A backfill run at container start (`migrate && start`) is a snapshot. The old re
 
 A backfill often restates a rule the application already has, such as which statuses count as "executed". Compare the backfill's `WHERE` with the code it mirrors: if they disagree, the backfill writes the wrong state once, and nothing runs it again to correct it.
 
-A migration that introduces a record kept for some state, such as a filed document, a ledger entry or a denormalized flag, must also backfill the rows already in that state, or give them a way to reach it. Those rows reached the state before the migration, so the event handler that writes the new records will never see them.
+When a migration adds a record that a state implies, it has to backfill the rows already in that state. Say a new `invoice_documents` table gets a row from the handler that finalizes an invoice. Invoices finalized before the migration never pass through that handler again, so unless the migration creates their documents, or gives them another way to get one, they never have one.
 
 - **Find:** a backfill with no batch limit or no guard against newer writes, a backfill in a container's start command, and a migration that adds a per-state record with no backfill for rows already in that state.
 
@@ -225,7 +232,13 @@ A migration that introduces a record kept for some state, such as a filed docume
 
 Syncing the schema at runtime, or pushing it destructively, can drop columns, rebuild tables under locks, and race across replicas. Flag these against any shared or production database: TypeORM's `synchronize: true`, Sequelize's `sequelize.sync({ alter: true })` or `{ force: true }`, MikroORM's `orm.schema.updateSchema()` at runtime, and `prisma db push`, `drizzle-kit push` or `reylo db push` in a deploy script or CI job.
 
-Never edit a migration that has been applied; write a new one. Keep cluster-wide setup out of schema migrations, because `ALTER SYSTEM`, `CREATE DATABASE` and writes across databases break the throwaway databases CI replays migrations on; when RLS policies name roles, create the roles in a bootstrap script. Run migrations over a direct connection rather than through a pooler when they rely on session settings or a session-level advisory lock, which Prisma's and Kysely's migrators take. Drizzle's, TypeORM's, MikroORM's and umzug's migrators take no lock at all, so two deploys that start together can both apply the same pending files; run migrations as a single release step, or take `pg_advisory_lock` around the call. Guard destructive commands by checking which database they target and with what privileges, not by a `CI` flag. Resetting a CI database is normal; block `db push --accept-data-loss`, `reset` and `wipe` against staging and production with roles and explicit environment checks.
+Never edit a migration that has been applied; write a new one.
+
+Keep cluster-wide setup out of schema migrations. `ALTER SYSTEM`, `CREATE DATABASE` and writes across databases break the throwaway databases CI replays migrations on. If RLS policies name roles, create the roles in a bootstrap script.
+
+Run migrations over a direct connection, not through a pooler, when they rely on session settings or a session-level advisory lock, as Prisma's and Kysely's migrators do. Drizzle's, TypeORM's, MikroORM's and umzug's migrators take no lock at all, so two deploys that start together can apply the same files twice. Run migrations as one release step, or wrap the call in `pg_advisory_lock`.
+
+Guard destructive commands by which database they point at and with what privileges, not by a `CI` variable. Resetting a CI database is normal. Against staging and production, roles and explicit environment checks should stop `db push --accept-data-loss`, `reset` and `wipe`.
 
 - **Find:** `synchronize:`, `.sync(`, `updateSchema(`, `db push` and `drizzle-kit push` in application code, Dockerfiles, CI workflows and `package.json` scripts.
 - **Clear:** Push commands aimed only at local or throwaway CI databases.
@@ -234,7 +247,7 @@ Never edit a migration that has been applied; write a new one. Keep cluster-wide
 
 A test database that differs from production lets dialect bugs, missing constraints and locking regressions through. SQLite in tests and Postgres or MySQL in production differ in type enforcement, null handling, locking, transactional DDL and syntax, and so do two major versions of the same engine, such as Postgres 14 locally and 18 in production. Match the extensions too (`pg_jsonschema`, `pg_trgm`, `btree_gist`, `pgcrypto`), along with the collation, `TimeZone`, MySQL's `sql_mode`, and the non-superuser role RLS runs under. Don't judge query plans or lock times on a 10-row seed; keep a realistic seed or a sanitized copy for index and locking work.
 
-Replaying migrations on an empty database catches syntax errors, not what pending DDL does to existing rows. Test `previous schema + legacy rows → pending migrations → new schema`, with one write each claimed invariant should accept and one it should reject. Where the infrastructure exists, dry-run against a database branch or a staging copy, but never pull unmasked production personal data into the CI runs of untrusted PRs.
+Replaying migrations on an empty database catches syntax errors, and nothing about what pending DDL does to existing rows. Test the upgrade itself: load the previous schema and some legacy rows, run the pending migrations, then try one write each invariant should accept and one it should reject. Where database branches or a staging copy exist, dry-run there too. Keep unmasked production personal data out of CI runs for untrusted PRs.
 
 - **Find:** `sqlite` or `:memory:` in the test config of a Postgres or MySQL app; a CI database image older than production's major version; extensions that production migrations create but the CI image lacks; mocked clients in tests of code that handles `23505`, `P2002` or `ER_DUP_ENTRY`.
 - **Clear:** A unit-test tier on a mocked database is fine beside an integration tier on a real engine. It's a defect only when logic that depends on a constraint, such as a unique violation turned into a 409 or a `CHECK` that rejects bad input, is tested only against a mock that doesn't enforce it.

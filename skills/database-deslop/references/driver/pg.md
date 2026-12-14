@@ -2,11 +2,11 @@
 
 *Verified: 2026-12-14 (`pg` 8.23)*
 
-Load this pack only when the repository uses `pg` or `@neondatabase/serverless`.
+Load this pack when the repository uses `pg` or `@neondatabase/serverless`.
 
 ## 1. Decoding (#7)
 
-This section is about raw `pg` results. A layer that passes its own parsers with each query decodes the types it maps on its own terms and leaves the rest to `pg`'s global parsers; the ORM's pack says which types those are.
+These traps apply to raw `pg` results; a layer that passes its own parsers with each query decodes the types it maps on its own terms and leaves the rest to `pg`'s global parsers; the ORM's pack says which types those are.
 
 `pg` returns `int8` (OID 20) and `numeric` (OID 1700) as strings, `count(*)` included. A hand-written annotation such as `res.rows as { count: number }[]` compiles, and `row.count + 1` is then `"421"`. `Number(row.count)` is fine for a bounded count; keep 64-bit ids as `BigInt(row.id)` or strings, and money as integer cents or decimal strings. `numeric[]` (OID 1231) is parsed with `parseFloat`, unlike a scalar `numeric`, so an array of amounts loses precision.
 
@@ -26,7 +26,7 @@ Attach `pool.on("error", ...)`, or an idle connection the server drops crashes N
 
 Set `connectionTimeoutMillis`, whose default waits forever for a free client, along with `statement_timeout` and `idle_in_transaction_session_timeout`. `query_timeout` doesn't replace them: it's a timer in the client that rejects the promise without cancelling the query, which keeps running and holding its locks. Set both, with `query_timeout` a little longer. A JavaScript timer doesn't bound a database wait either. `Promise.race([timeout, client.query("select pg_advisory_xact_lock($1)")])` leaves the statement waiting and the connection pinned, and a `ROLLBACK` on that connection queues behind it; bound the wait in SQL with `SET LOCAL lock_timeout`.
 
-`ssl: { rejectUnauthorized: false }` turns off certificate validation.
+Don't ship `ssl: { rejectUnauthorized: false }`, which turns off certificate validation.
 
 - **Find:** `pool.query("BEGIN")`, `pool.connect()` with no `finally`, pools with no `on("error"`, and `rejectUnauthorized: false` outside local configuration.
 - **Clear:** `rejectUnauthorized: false` behind an explicit operator setting for self-signed certificates that is off by default.

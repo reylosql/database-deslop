@@ -2,7 +2,7 @@
 
 *Verified: 2026-12-12 (Knex 3.1 to 3.3; Postgres, MySQL, SQLite)*
 
-Load this pack only when the repository uses `knex`.
+Load this pack when the repository uses `knex`.
 
 ## 1. Raw SQL and identifiers (#20)
 
@@ -20,10 +20,11 @@ Bookshelf's transaction boundary is `{ transacting: trx }`, and a model call wit
 
 ## 3. Missing values (#19)
 
-Knex 2 and 3 throw on an `undefined` binding, which is safe. Three things get past it:
+Knex 2 and 3 throw on an `undefined` binding, which is safe. These get past it:
 
 - A helper that strips `undefined` keys from a filter object before `.where(filters)`. On an `update` or `del` path, a stripped `tenant_id` leaves no `WHERE` at all; `.where({})` adds no predicate.
-- `null`, which Knex doesn't refuse: `.where(col, null)` compiles to `IS NULL`, so a scope that arrives as `null` matches every row nobody owns. `update({ col: undefined })` drops the column from the update.
+- `null`, which Knex doesn't refuse: `.where(col, null)` compiles to `IS NULL`, so a scope that arrives as `null` matches every row nobody owns.
+- `update({ col: undefined })`, which drops the column from the update rather than refusing it.
 - An ORM above Knex, such as MikroORM with `ignoreUndefinedInQuery`, or an Objection or Bookshelf helper, which rewrites the filter before Knex sees it. Audit that layer's setting, not Knex's.
 
 ## 4. Migrations (#13, #14)

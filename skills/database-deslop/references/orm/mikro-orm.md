@@ -1,8 +1,8 @@
 # MikroORM stack pack
 
-*Verified: 2026-12-12 (MikroORM 6.6, where 5.x differs it says so; Postgres, MySQL, SQLite)*
+*Verified: 2026-12-12 (MikroORM 6.6, with 5.x differences noted; Postgres, MySQL, SQLite)*
 
-Load this pack only when the repository uses `@mikro-orm/core`.
+Load this pack when the repository uses `@mikro-orm/core`.
 
 ## 1. Settings that change what queries mean (#19, #23, #36)
 

@@ -2,7 +2,7 @@
 
 *Verified: 2026-12-11 (Reylo 0.10 and later: `.sql` imports and Reylo Migrate on Postgres, MySQL and SQLite)*
 
-Load this pack only when the repository uses `reylo` (`.sql` imports typed from database analysis).
+Load this pack when the repository uses `reylo` (`.sql` imports typed from database analysis).
 
 ## 1. What the type check already covers
 

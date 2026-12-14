@@ -1,6 +1,6 @@
 # Driver Boundaries, SQL Correctness, Indexing & Diagnostics
 
-This guide covers the two edges of a query: how the driver turns column values into JavaScript (Rule 7), and whether a predicate returns the right rows and can use an index to do it (Rules 32–35). It ends with read-only diagnostics to run against a live database when you're invited to. The examples are Postgres; MySQL and SQLite specifics are in [dialect/mysql.md](dialect/mysql.md) and [dialect/sqlite.md](dialect/sqlite.md).
+A query can go wrong at either end: the driver can mangle the values it returns (Rule 7), or the predicate can return the wrong rows or miss the index (Rules 32–35). The last section has read-only diagnostics for a live database. The examples are Postgres; MySQL and SQLite specifics are in [dialect/mysql.md](dialect/mysql.md) and [dialect/sqlite.md](dialect/sqlite.md).
 
 ## Contents
 
@@ -25,7 +25,7 @@ Each of these traps loses or misreads data without an error:
 | Zoneless `timestamp` read two ways | `postgres.js` parses OID 1114 in the process's time zone, while Drizzle parses it as UTC; SQL's `now()` under a session `TimeZone` that isn't UTC | One column holds two zones, or the same row reads differently in two clients | `timestamptz` for instants, or `TimeZone = 'UTC'` on every connection and one parser |
 | `timestamptz` inside `jsonb_build_object()` | Postgres's JSON builders | Written with the session's offset (`-08:00`) while plain columns use `Z` | Sort in SQL, or parse with an RFC 3339 parser |
 
-Judge the layer that decodes. One that passes parsers with each query overrides the driver only for the types it maps, and each ORM's pack says which those are.
+Before reporting one of these, find out which layer decodes. An ORM that passes its own parsers with each query overrides the driver for the types it maps, and only those; each ORM's pack lists them.
 
 - **Find:** `setTypeParser`, `mode: "number"`, `sql<number>` over a `count(`, `Number(row.` on an id or money column, `new Date(` on a cursor value, and `res.rows as {`.
 - **Clear:** A value wrapped in `Number(...)` or cast `::int` where it's read; a `number` column whose values can never pass `2^53`, such as byte sizes, version counters and row counts; and any trap the decoding layer overrides.
@@ -112,10 +112,10 @@ Postgres and SQLite don't index foreign-key columns automatically, though MySQL'
 
 In a composite B-tree, put the equality columns first and the range or sort column last. The index can seek on every leading column compared with `=`, but a range ends the seek, and any column after it can only be filtered. `INCLUDE (...)` (Postgres 11 and later) adds columns for index-only scans without making them part of the key. Use `GIN (payload jsonb_path_ops)` when queries only test containment with `@>`, `BRIN` for very large append-only time series, and partial indexes for small, skewed subsets such as `WHERE status = 'pending'`.
 
-Check before recommending that an index be dropped. A narrower `UNIQUE` index isn't redundant just because a wider index shares its first column, so check its uniqueness, predicate, column order, collation, operator class and whether a constraint owns it. Then check its use in production, on the primary and every replica.
+Before recommending that an index be dropped, look at more than its columns. A narrower `UNIQUE` index isn't redundant just because a wider one shares its first column: compare uniqueness, predicate, column order, collation and operator class, and see whether a constraint owns it. Then look at its use in production, on the primary and every replica.
 
-- **Find:** foreign-key columns that no index leads with; an index the diff adds that no query filters, joins or sorts by, including an `index: true` a library declares that was copied into the schema; an index on an encrypted secret only adds write cost.
-- **Clear:** ORMs and SQL migrations sometimes add foreign-key indexes outside the schema language, such as Prisma's `// @@partial_index` comments and raw `CREATE INDEX` migrations. Check the migrations before reporting a foreign key as unindexed.
+- **Find:** foreign-key columns that no index leads with; an index the diff adds that no query filters, joins or sorts by, including an `index: true` a library declares that was copied into the schema; an index on an encrypted secret, which no query can use.
+- **Clear:** Foreign-key indexes added outside the schema language, in raw `CREATE INDEX` migrations. Check the migrations before reporting a foreign key as unindexed.
 
 ## 6. Live diagnostics
 
@@ -138,7 +138,7 @@ Look for `Seq Scan` on large tables, a `Rows Removed by Filter` far larger than 
 
 ### Production statistics
 
-Dev and staging get little traffic, so their statistics report nearly every index as unused; never recommend dropping an index from them. On production, check that `pg_stat_statements` is installed and visible and how long ago the statistics were reset, and look at the primary and every read replica, allowing for batch and reporting jobs that run rarely, before acting.
+Dev and staging see so little traffic that their statistics show nearly every index as unused, so they're no evidence for dropping one. On production, first check that `pg_stat_statements` is installed and when the statistics were last reset. Then look at the primary and every replica, and allow for batch and reporting jobs that run rarely.
 
 ```sql
 -- When the statistics were last reset: pg_stat_statements keeps its own clock
@@ -178,7 +178,7 @@ limit 20;
 
 ### Postgres: find unindexed foreign-key candidates
 
-This query checks only key columns (`indnkeyatts`, excluding `INCLUDE` columns), treats multi-column FK prefixes as a set (accepting `(b, a)` for FK `(a, b)`), and reports whether a partial index exists for manual predicate review rather than falsely flagging `WHERE fk_col IS NOT NULL` as missing:
+This query lists each foreign key that no valid, non-partial index leads with. Only key columns count, not `INCLUDE` columns, and their order among the leading columns doesn't matter, so an index on `(b, a)` covers a key on `(a, b)`. A key covered only by a partial index is still listed, with `has_partial_index_to_review` set, because `WHERE fk_col IS NOT NULL` usually covers it and other predicates may not:
 
 ```sql
 select

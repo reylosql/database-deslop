@@ -1,4 +1,4 @@
-# Runtimes, poolers, & framework caching stack pack
+# Runtimes, poolers and caching stack pack
 
 *Verified: 2026-12-14 (Cloudflare Workers, Hyperdrive and D1, Vercel Functions and Fluid compute, Node serverless, Bun, PgBouncer, Next.js `'use cache'`)*
 
@@ -44,7 +44,9 @@ Every `unstable_cache(fn, keyParts)`, `'use cache'` function, Redis `get` and `s
 
 On Lambda and classic Vercel Functions, each instance serves one request at a time, so a default `Pool({ max: 20 })` across 50 warm instances opens 1,000 connections and exhausts `max_connections`. Keep a module-scope pool with a small `max`, or connect through PgBouncer, Hyperdrive or a managed pooler.
 
-Vercel's Fluid compute, the default for new projects, serves concurrent requests from one instance and one module-scope pool, so requests in the same instance can also starve each other. Size `max` for that concurrency, always set `connectionTimeoutMillis`, and call `attachDatabasePool(pool)` from `@vercel/functions`, an experimental API, so idle clients close before the instance suspends. Prisma sizes its pool with `connection_limit` and `pool_timeout` in the URL; `max` applies to `pg` and `mysql2` pools only. Set `idleTimeoutMillis` and `connectionTimeoutMillis`, and keep each request to one checkout, since a nested checkout doubles the connections a request needs.
+Vercel's Fluid compute, the default for new projects, serves concurrent requests from one instance and one module-scope pool, so requests in the same instance can also starve each other. Size `max` for that concurrency, and call `attachDatabasePool(pool)` from `@vercel/functions`, an experimental API, so idle clients close before the instance suspends.
+
+On either model, set `idleTimeoutMillis` and `connectionTimeoutMillis`, and keep each request to one checkout, since a nested checkout doubles the connections a request needs. Prisma sizes its pool with `connection_limit` and `pool_timeout` in the URL; `max` applies to `pg` and `mysql2` pools only.
 
 ## 6. Long-lived servers and Bun (#31)
 

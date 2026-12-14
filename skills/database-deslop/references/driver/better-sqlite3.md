@@ -2,7 +2,7 @@
 
 *Verified: 2026-12-14 (`better-sqlite3` 13)*
 
-Load this pack only when the repository uses `better-sqlite3`.
+Load this pack when the repository uses `better-sqlite3`.
 
 ## 1. An `async` transaction callback (#23)
 

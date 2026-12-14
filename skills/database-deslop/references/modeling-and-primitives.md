@@ -1,6 +1,6 @@
 # Schema Modeling & Database Primitives
 
-A schema that states its invariants catches the writes a code review never sees, such as a bulk update, a second client or a hand-written migration. This guide shows how to move each kind of invariant from application code into the database, with the SQL for it (Rules 1–6, 8–11). The examples are Postgres 14–18, with MySQL 8.0.16+ and SQLite 3.37+ forms where they differ, and syntax that needs a newer version is tagged where it appears.
+A schema that states its invariants catches the writes a code review never sees, such as a bulk update, a second client or a hand-written migration. The examples are Postgres 14–18, with MySQL 8.0.16+ and SQLite 3.37+ forms where they differ, and syntax that needs a newer version is tagged where it appears.
 
 ## Contents
 
@@ -16,7 +16,7 @@ A schema that states its invariants catches the writes a code review never sees,
 
 ## 1. Invariants in the schema (#1)
 
-A TypeScript type, an ORM enum or a hook documents an invariant without enforcing it. Bulk `UPDATE`s, raw SQL, migrations, consoles and any second client write straight past it:
+A TypeScript type, an ORM enum or a hook documents an invariant without enforcing it. Bulk `UPDATE`s, raw SQL, migrations, consoles and any second client write around it:
 
 ```ts
 // Bad: status is "enforced" only by the TypeScript union
@@ -30,11 +30,11 @@ alter table invoices
   add constraint invoices_status_check check (status in ('draft', 'sent', 'paid'));
 ```
 
-ORM query extensions and middleware, such as Prisma's `$extends`, Sequelize hooks and TypeORM subscribers, don't close the gap. They hold only on the client that installs them, and only for the operations they intercept, so a second `PrismaClient` in another app, `createMany` and nested writes skip them, and raw SQL reaches them, if at all, as text they can't check. Move the invariant into a unique index, a `CHECK` or a foreign key. When the ORM's schema language can't express it, write it in a custom SQL migration ([migrations-and-ddl.md](migrations-and-ddl.md#1-custom-sql-migrations-12)).
+Query extensions and middleware, like Prisma's `$extends`, Sequelize hooks and TypeORM subscribers, don't help much. They run only on the client that installs them, and only for the operations they intercept: a second `PrismaClient` in another app skips them, and so do `createMany` and nested writes. Raw SQL reaches them, if at all, as a string they can't inspect. Move the invariant into a unique index, a `CHECK` or a foreign key. When the ORM's schema language can't express it, write it in a custom SQL migration ([migrations-and-ddl.md](migrations-and-ddl.md#1-custom-sql-migrations-12)).
 
-A check over a value the schema doesn't constrain lets unexpected values through. Code like `if (project.kind !== "contract") return allowed` exempts every kind nobody planned for, so pair the `CHECK` with a branch whose unknown case is the restrictive one. For the same reason, a security flag on a new table defaults to the restrictive value (`verified DEFAULT false`, `is_admin DEFAULT false`); with a permissive default, any writer that forgets the column grants access.
+Code that checks for the one value it expects lets every other value through. `if (project.kind !== "contract") return allowed` allows every kind nobody planned for, so make the unknown case the restrictive one, and back it with a `CHECK`. For the same reason, give a security flag on a new table the restrictive default (`verified DEFAULT false`, `is_admin DEFAULT false`). With a permissive one, any writer that forgets the column grants access.
 
-A value that a batch job casts has to be validated when it is written. A user-editable time zone that a cron applies with `AT TIME ZONE` to every user's rows aborts the whole job on one bad value, and stops the job for every user. Reject it on write with a `BEFORE` trigger that performs the cast.
+If a batch job will cast a value later, validate it when it's written. A cron that applies each user's time zone with `AT TIME ZONE` fails on the first invalid one, and the job stops for everyone. Reject a bad zone at write time with a `BEFORE` trigger that performs the same cast.
 
 - **Find:**
   - `$type<`, `text({ enum`, `@IsIn(` or `z.enum(` beside a plain `text` column
@@ -148,7 +148,7 @@ create unique index users_email_lower_uidx on users (lower(email));
 
 On MySQL, declare tokens and slugs that are case-sensitive with `COLLATE utf8mb4_0900_as_cs` or `utf8mb4_bin`.
 
-A `NOT NULL` array column can still hold `NULL` elements: it accepts `ARRAY['a', NULL]`. `array_to_string` drops `NULL` elements, so a `CHECK` over the joined string doesn't see them either; use `CHECK (array_position(times, NULL) IS NULL)`. Uniqueness inside an array needs an `IMMUTABLE` helper function, because a `CHECK` can't hold a subquery.
+A `NOT NULL` array column can still hold `NULL` elements: it accepts `ARRAY['a', NULL]`. `array_to_string` drops `NULL` elements, so a `CHECK` over the joined string doesn't see them either; use `CHECK (array_position(col, NULL) IS NULL)`. Uniqueness inside an array needs an `IMMUTABLE` helper function, because a `CHECK` can't hold a subquery.
 
 - **Find:** nullable columns inside a `CHECK` or `UNIQUE`, and a `UNIQUE` on an email, slug, username or token column.
 - **Clear:** A nullable column whose `NULL` means "not applicable" and that makes no uniqueness claim. An email that a `CHECK (email = lower(email))` already stores in lowercase.
@@ -157,7 +157,7 @@ A `NOT NULL` array column can still hold `NULL` elements: it accepts `ARRAY['a',
 
 ### One owner, exactly
 
-A row owned by a user, a team or an org through three nullable foreign keys, with no `CHECK`, can end up with no owner or with two. Code that authorizes by "the owner" then picks one column and ignores the others:
+A row owned by a user, a team or an org through three nullable foreign keys, with no `CHECK`, can end up with no owner or with two. Code that authorizes by "the owner" then picks one column and ignores the others. A `CHECK` makes "exactly one owner" part of the schema:
 
 ```sql
 alter table webhooks
@@ -250,7 +250,7 @@ When many parent tables share the association, turn it around: each parent refer
 
 ## 5. `ON DELETE` actions (#5)
 
-A cascade is a delete the application never wrote. Run from a catalog or config row onto financial or audit records, it erases history:
+A cascade is a delete the application never wrote, and from a catalog or config row onto payments or audit records, it erases history:
 
 ```sql
 -- Bad: deleting an app row deletes every payment ever taken through it
@@ -277,7 +277,7 @@ Prisma's `onDelete: Cascade` and TypeORM's `onDelete: "CASCADE"` emit the same D
 
 In an audit, don't flag `deleted_at` by itself. Flag what soft deletion breaks: a plain `UNIQUE (email)` that blocks signing up again where that should be allowed, a query or join that forgets `deleted_at IS NULL`, or deleted personal data kept forever.
 
-For a new table, there are two sound designs. The first is a hard `DELETE` with an `AFTER DELETE` trigger that archives the row, on Postgres or SQLite. MySQL doesn't fire triggers for rows removed by `ON DELETE CASCADE`, so archive children there explicitly. The trigger shouldn't assume an `id` column, `TRUNCATE` bypasses row triggers, and the archive should keep only fields approved to keep, or purge itself on a schedule:
+For a new table, there are two sound designs. The first is a hard `DELETE` with an `AFTER DELETE` trigger that archives the row, on Postgres or SQLite. MySQL doesn't fire triggers for rows removed by `ON DELETE CASCADE`, so archive children there explicitly. Don't let the trigger assume an `id` column, remember that `TRUNCATE` skips row triggers, and keep only the fields you're allowed to keep, or purge itself on a schedule:
 
 ```sql
 -- Postgres: works on tables with single-column and composite keys alike
@@ -322,7 +322,11 @@ create table user_roles (
 create index user_roles_role_id_idx on user_roles (role_id);
 ```
 
-Prefer `GENERATED BY DEFAULT AS IDENTITY` to `GENERATED ALWAYS AS IDENTITY` where fixtures, imports or an ORM need to supply ids. On engines that cluster rows by primary key, such as MySQL's InnoDB, random UUIDv4 keys fragment the primary index; prefer `IDENTITY`, or UUIDv7 (`uuidv7()` on Postgres 18). Partition a large table rather than creating a table per month or per tenant.
+Prefer `GENERATED BY DEFAULT AS IDENTITY` to `GENERATED ALWAYS` where fixtures, imports or an ORM supply their own ids.
+
+On an engine that clusters rows by primary key, like InnoDB, random UUIDv4 keys scatter inserts across the primary index. Use an auto-increment key there, or a UUIDv7 (Postgres 18 has `uuidv7()`).
+
+Partition a large table rather than creating one table per month or per tenant.
 
 - **Find:** comma-separated values in a `text` column, numbered columns (`tag1`, `tag2`), tables named by month or tenant (`events_2026_01`), join tables with neither a composite primary key nor a unique pair, and random UUIDv4 primary keys on InnoDB.
 - **Clear:** Existing numbered columns that a product deliberately caps, such as a fixed set of tag slots, are a design choice, not a defect.
@@ -356,7 +360,11 @@ create table room_bookings (
 
 ### `updated_at` maintenance
 
-ORM hooks such as Prisma's `@updatedAt` and Drizzle's `$onUpdate` don't run for bulk SQL or migrations, so a trigger is the reliable place to set `updated_at`. A common version lets an explicit value win: it skips the update when `NEW.updated_at IS DISTINCT FROM OLD.updated_at`. Under an ORM that writes every column on `.save()`, that goes wrong. The ORM sends back the `updated_at` it loaded, which is older than the row's own if another writer has changed it since, and the trigger keeps it, so `updated_at` moves backwards. Keep only an explicit session setting for deliberate backfills, and skip updates that change nothing with `WHEN (OLD.* IS DISTINCT FROM NEW.*)`. `now()` is the time the transaction started:
+ORM hooks such as Prisma's `@updatedAt` and Drizzle's `$onUpdate` don't run for bulk SQL or migrations, so set `updated_at` in a trigger.
+
+A common version of that trigger lets an explicit value win: if the statement set `updated_at` itself, the trigger leaves it alone. That breaks under an ORM that writes every column on `.save()`. The ORM sends back the `updated_at` it loaded, and if another request has updated the row since, that value is older than the row's. The trigger keeps it, and `updated_at` goes backwards.
+
+So set it every time, with one way out for deliberate backfills: a session setting the backfill turns on. The `WHEN` clause keeps an update that changes nothing from touching it. `current_timestamp`, like `now()`, is the time the transaction started:
 
 ```sql
 -- Postgres
@@ -382,7 +390,7 @@ In a stack of hand-written SQL, where no statement sends a stale `updated_at`, a
 
 ### `LANGUAGE sql` functions
 
-On Postgres, write a reusable read-only query helper as a single-statement `LANGUAGE sql STABLE` function. The planner can inline it into the calling query, so the caller's filters and joins reach its indexes and row estimates. A `PL/pgSQL` function is opaque to the planner, which assumes it returns 1,000 rows:
+On Postgres, write a reusable read-only query helper as a single-statement `LANGUAGE sql STABLE` function. The planner can inline it into the calling query, so the caller's filters and joins reach the indexes inside it. A `PL/pgSQL` function is a black box the planner assumes returns 1,000 rows. The `sql` version:
 
 ```sql
 create function active_org_members(p_org_id bigint)
@@ -413,7 +421,7 @@ For new Postgres schema, most of this table comes from the PostgreSQL wiki's ["D
 | `timestamp` for instants | `timestamptz` | A zoneless column mixes zones when the session `TimeZone` isn't UTC |
 | Quoted `"Users"` and `"userId"` | lowercase `snake_case` | Mixed-case identifiers must be quoted forever |
 
-A zoneless `timestamp` with an IANA zone column is right for future civil times, such as a meeting at 09:00 Berlin time. For a schedule on the wall clock, such as a reminder every day at 20:00 local time, store a validated zone and compute each instant with `(day + time) at time zone tz`. In the hour skipped when clocks go forward, two local times map to one instant, so remove duplicate instants. MySQL uses UTC `DATETIME(6)`, and SQLite uses `STRICT` tables with ISO-8601 UTC text or epochs whose unit is in the column name ([dialect/mysql.md](dialect/mysql.md), [dialect/sqlite.md](dialect/sqlite.md)).
+A zoneless `timestamp` with an IANA zone column is right for a future civil time, like a meeting at 09:00 Berlin time, since the zone's rules can change before then. For something that repeats on the wall clock, like a reminder at 20:00 every day, store a validated zone and compute each instant with `(day + time) at time zone tz`. On the day clocks go forward, a time inside the skipped hour lands on the same instant as the time an hour later, so drop the duplicate. MySQL stores instants as UTC `DATETIME(6)`, and SQLite as ISO-8601 UTC text or as epochs whose unit is in the column name ([dialect/mysql.md](dialect/mysql.md), [dialect/sqlite.md](dialect/sqlite.md)).
 
 - **Find:** in new schema, `timestamp` without a zone on instant columns, `serial`, `money`, `char(n)`, quoted mixed-case identifiers in hand-written Postgres SQL, and SQLite `create table` without `strict`.
-- **Clear:** Prisma and TypeORM default to quoted camelCase identifiers, and to `timestamp(3)` and `timestamp` respectively. On existing schema these aren't defects. Zoneless timestamps matter only where SQL's own `now()` runs under a session that isn't in UTC, or where the driver and the ORM parse them differently (Rule 7).
+- **Clear:** Prisma maps `DateTime` to `timestamp(3)` and TypeORM to `timestamp`, and both quote camelCase names. On existing schema these aren't defects. Zoneless timestamps matter only where SQL's own `now()` runs under a session that isn't in UTC, or where the driver and the ORM parse them differently (Rule 7).

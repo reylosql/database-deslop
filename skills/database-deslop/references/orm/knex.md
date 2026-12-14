@@ -6,33 +6,33 @@ Load this pack when the repository uses `knex`.
 
 ## 1. Raw SQL and identifiers (#20)
 
-`knex.raw` with a string built by concatenation or a template literal puts its input into the SQL. Bind values with `?`, as in `knex.raw("where email = ?", [email])`, and identifiers with `??`, as in `knex.raw("order by ?? desc", [col])`. An identifier binding is quoted, but fed from a request it still lets the caller name any column, so take `col` from a fixed list.
+When `knex.raw` receives a concatenated string or template literal, its input goes straight into the SQL. Bind values with `?` (`knex.raw("where email = ?", [email])`) and identifiers with `??` (`knex.raw("order by ?? desc", [col])`). Although `??` quotes the identifier, feeding it from a request still lets the caller name any column, so take `col` from a fixed list.
 
 - **Find:** `knex.raw(` and `.whereRaw(` with a template literal or `+`.
 
 ## 2. Transactions (#23)
 
-Inside `knex.transaction(async (trx) => ...)`, every query goes through `trx("table")` or `.transacting(trx)`. A query on the outer `knex("table")` runs on another pooled connection, outside the transaction, and can deadlock against locks `trx` holds. When the callback returns a promise, let Knex commit or roll back; mixing that with a manual `trx.commit()` loses track of which one ends the transaction.
+Inside `knex.transaction(async (trx) => ...)`, run all queries through `trx("table")` or `.transacting(trx)`. A query on the outer `knex("table")` runs on another pooled connection outside the transaction and can deadlock against locks `trx` holds. When the callback returns a promise, let Knex commit or roll back; mixing that with a manual `trx.commit()` loses track of which path ends the transaction.
 
-Bookshelf's transaction boundary is `{ transacting: trx }`, and a model call without it runs outside. An `edit` or `save` of a shared parent row, such as a plan or a product, inside a per-user transaction locks that row, so every caller waits on it.
+In Bookshelf, `{ transacting: trx }` is the transaction boundary, and any model call that omits it runs outside the transaction. An `edit` or `save` on a shared parent row, like a plan or product, inside a per-user transaction locks that row across callers. For example, a membership platform ran `edit` on the membership tier row inside each member's subscription webhook transaction while writing to Stripe. Because `edit` locks the tier row `FOR UPDATE` whether or not anything changes, every subscription event for that tier waited behind one Stripe call. Keep shared parent edits and external calls out of per-user transactions.
 
 - **Find:** `knex(` or `db(` inside a `trx` callback, and Bookshelf calls with no `transacting`.
 
 ## 3. Missing values (#19)
 
-Knex 2 and 3 throw on an `undefined` binding, which is safe. These get past it:
+Knex 2 and 3 throw on an `undefined` binding, though several patterns get past that check:
 
-- A helper that strips `undefined` keys from a filter object before `.where(filters)`. On an `update` or `del` path, a stripped `tenant_id` leaves no `WHERE` at all; `.where({})` adds no predicate.
-- `null`, which Knex doesn't refuse: `.where(col, null)` compiles to `IS NULL`, so a scope that arrives as `null` matches every row nobody owns.
-- `update({ col: undefined })`, which drops the column from the update rather than refusing it.
-- An ORM above Knex, such as MikroORM with `ignoreUndefinedInQuery`, or an Objection or Bookshelf helper, which rewrites the filter before Knex sees it. Audit that layer's setting, not Knex's.
+- Helpers that strip `undefined` keys from a filter object before `.where(filters)`. Because `.where({})` adds no predicate, stripping `tenant_id` on an `update` or `del` path leaves no `WHERE` clause at all.
+- Explicit `null` values, which Knex accepts. Calling `.where(col, null)` compiles to `IS NULL`, so a scope arriving as `null` matches all unowned rows.
+- An `update({ col: undefined })` call, which drops the column from the update instead of throwing.
+- An ORM above Knex that rewrites filters before Knex sees them. MikroORM with `ignoreUndefinedInQuery`, and helpers in Objection or Bookshelf, do this, so audit that outer layer's setting instead of Knex's.
 
 ## 4. Migrations (#13, #14)
 
-`knex.migrate.latest()` runs every pending migration in one transaction, unless any file opts out with `config.transaction = false`, which switches the whole batch to one transaction per file. A migration that runs `CREATE INDEX CONCURRENTLY` exports `export const config = { transaction: false }` (or `exports.config`). Keep such a migration to one statement and make it safe to run twice, dropping any `INVALID` index before building it again, because nothing rolls it back. Knex's migration lock table keeps two deploys from running the batch at once.
+By default, `knex.migrate.latest()` runs all pending migrations in one transaction, unless any file opts out with `config.transaction = false`, which switches the batch to one transaction per file. A migration that runs `CREATE INDEX CONCURRENTLY` exports `export const config = { transaction: false }` (or `exports.config`). Because nothing rolls back a non-transactional migration, keep it to one statement and make it safe to run twice by dropping any `INVALID` index before building it again. Knex's migration lock table keeps two deploys from running the batch at once.
 
-Other runners built on Knex differ. `knex-migrator`, which Ghost uses, runs with no transaction unless configured to, and undoes a failed version by calling each task's `down()`. Read the runner before judging #13.
+Runners built on top of Knex, like Ghost's `knex-migrator`, don't necessarily use Knex's transaction defaults: `knex-migrator` runs without a transaction unless configured otherwise and reverts a failed version by calling each task's `down()`. Read the runner before judging #13.
 
 ## 5. Pools (#31)
 
-Knex pools the driver's connections itself, with tarn, and handles connection errors, so the `pg.Pool` advice in [driver/pg.md](../driver/pg.md) maps to Knex's `pool` and `acquireConnectionTimeout` settings.
+Knex manages connection pooling with `tarn` and handles driver connection errors, so apply the `pg.Pool` advice in [driver/pg.md](../driver/pg.md) to Knex's `pool` and `acquireConnectionTimeout` settings.

@@ -6,11 +6,11 @@ Load this pack when the repository uses `typeorm`.
 
 ## 1. `synchronize` (#15)
 
-`synchronize: true` makes TypeORM change the schema on every boot, dropping columns and tables and taking blocking locks as it goes. It belongs in local and test configuration only. Look closely at how it's switched on: an inverted check such as `synchronize: process.env.NODE_ENV !== "production"` turns it on for staging and for any production process that doesn't set `NODE_ENV`.
+With `synchronize: true`, TypeORM alters the schema on every boot, dropping columns and tables and taking blocking locks as it goes. Keep it limited to local and test configuration, and check the condition that turns it on. For example, an inverted check like `synchronize: process.env.NODE_ENV !== "production"` enables it in staging and in any production process where `NODE_ENV` is unset.
 
 ## 2. `@VersionColumn` doesn't prevent lost updates (#24)
 
-`@VersionColumn()` increments the column on `.save()`, but the `UPDATE` it generates filters by primary key alone, with no `AND version = :previousVersion`. Two concurrent read-modify-write requests both succeed, and the second overwrites the first. Write the version check into the update yourself, and treat anything but one affected row as a conflict:
+Although `@VersionColumn()` increments the column on `.save()`, the `UPDATE` it generates filters by primary key alone and omits `AND version = :previousVersion`. Two concurrent read-modify-write requests can both succeed, with the second overwriting the first. Write the version check into the update and treat anything other than one affected row as a conflict:
 
 ```ts
 const res = await manager
@@ -28,23 +28,23 @@ if (res.affected !== 1) throw new ConflictError("stale version");
 
 ## 3. Missing values and raw SQL (#19, #20)
 
-Plain-object find options ignore `undefined` properties, so `findOneBy({ id: undefined })` returns whatever row comes first rather than `null`, and `findBy({ tenantId: undefined })` returns every tenant's rows. Check the values a lookup depends on before calling a repository method. On 0.3.31 and later, `invalidWhereValuesBehavior: { undefined: "throw", null: "throw" }` on the `DataSource` makes find options throw instead; query builders are unaffected.
+Plain-object find options ignore `undefined` properties. With a missing key, `findOneBy({ id: undefined })` returns whatever row comes first instead of `null`, and `findBy({ tenantId: undefined })` returns rows from all tenants. Check the values a lookup depends on before calling a repository method. On 0.3.31 and later, setting `invalidWhereValuesBehavior: { undefined: "throw", null: "throw" }` on the `DataSource` makes find options throw instead, though query builders are unaffected.
 
-A query builder takes SQL fragments as strings, so `.where("email = '" + email + "'")`, `.orderBy(req.query.sort)` and `.addSelect(userExpr)` put their input into the SQL. Parameter names are shared across one builder: `.where("status = :s", { s: "open" }).andWhere("priority = :s", { s: "high" })` binds `"high"` in both places.
+Query builders accept SQL fragments as strings, so `.where("email = '" + email + "'")`, `.orderBy(req.query.sort)`, and `.addSelect(userExpr)` interpolate their input into the SQL. Parameter names are also shared across a builder: `.where("status = :s", { s: "open" }).andWhere("priority = :s", { s: "high" })` binds `"high"` in both places.
 
-- **Find:** `findOneBy(` and `findBy(` with optional values, and string concatenation or request values in `.where(`, `.orderBy(` and `.addSelect(`.
-- **Clear:** `invalidWhereValuesBehavior` set to throw on every `DataSource`; check it once and report #19 as enforced for find options.
+- **Find:** `findOneBy(` and `findBy(` with optional values, and string concatenation or request values in `.where(`, `.orderBy(`, and `.addSelect(`.
+- **Clear:** Every `DataSource` sets `invalidWhereValuesBehavior` to throw; check this once and report #19 as enforced for find options.
 
 ## 4. Transactions and migrations (#13, #23, #27)
 
-Inside `dataSource.transaction(async (manager) => ...)`, use `manager.getRepository(...)`, never `dataSource.getRepository(...)` or an injected repository bound to the outer `DataSource`.
+Inside `dataSource.transaction(async (manager) => ...)`, use `manager.getRepository(...)`. A repository from `dataSource.getRepository(...)`, or an injected repository bound to the outer `DataSource`, runs queries outside the transaction.
 
-`migrationsTransactionMode` defaults to `"all"`, one transaction around every pending migration, and under it `public transaction = false` on a migration class makes the run fail with `ForbiddenTransactionModeOverrideError` rather than opting out. A migration that runs `CREATE INDEX CONCURRENTLY` needs the mode set to `"each"` or `"none"`. Many TypeORM apps outgrow `migration:run` and apply migrations with an upgrade command of their own; read that runner before judging transaction scope ([migrations-and-ddl.md](../migrations-and-ddl.md#2-how-each-tool-runs-migrations)).
+By default, `migrationsTransactionMode` is `"all"`, wrapping all pending migrations in one transaction. Under that mode, setting `public transaction = false` on a migration class fails with `ForbiddenTransactionModeOverrideError` instead of opting out, so a migration that runs `CREATE INDEX CONCURRENTLY` needs the mode set to `"each"` or `"none"`. Because many TypeORM apps outgrow `migration:run` and apply migrations with a custom upgrade command, read that runner before judging transaction scope ([migrations-and-ddl.md](../migrations-and-ddl.md#2-how-each-tool-runs-migrations)).
 
-`repository.upsert(..., { conflictPaths })` needs a unique index on exactly those columns, without a `WHERE`.
+A `repository.upsert(..., { conflictPaths })` call requires a unique index on those exact columns, with no `WHERE` clause.
 
 ## 5. Pools and query shape (#31, #37)
 
-Pool settings reach `pg` through the `DataSource`: `poolSize` becomes `max`, and `connectTimeoutMS` becomes `connectionTimeoutMillis`. Everything else, such as `statement_timeout`, `query_timeout` and `idle_in_transaction_session_timeout`, goes in `extra`, so read `extra` before reporting a missing timeout.
+Pool settings reach `pg` through the `DataSource`: `poolSize` maps to `max`, and `connectTimeoutMS` maps to `connectionTimeoutMillis`. Other options, including `statement_timeout`, `query_timeout`, and `idle_in_transaction_session_timeout`, go in `extra`, so read `extra` before reporting a missing timeout.
 
-`find({ relations: ["items", "payments"] })` loads relations with `LEFT JOIN` by default (`relationLoadStrategy: "join"`), which multiplies rows across sibling to-many collections. Use `relationLoadStrategy: "query"`, or split the load.
+By default, `find({ relations: ["items", "payments"] })` uses `relationLoadStrategy: "join"`, which loads relations with `LEFT JOIN` and multiplies rows across sibling to-many collections. Switch to `relationLoadStrategy: "query"` or split the load.

@@ -34,17 +34,17 @@
 
 <br />
 
-Coding agents tend to enforce data rules in TypeScript, where a bulk update, a second client or a raw query never meets them. This skill has your agent put those rules in the database, and audits the code that is already there.
+Coding agents usually enforce data rules in TypeScript, but bulk updates, raw queries, and other clients bypass application code. This skill has your agent put those rules in the database instead and audit existing schemas, migrations, and queries.
 
 It covers:
 
-- Modeling: invariants in SQL, one fact in one place, polymorphic owners, `ON DELETE` actions, and database primitives over ORM hooks
-- Migrations: non-blocking Postgres indexes and constraints, review of every pending migration, and dev databases that match production
-- Access and tenancy: ids scoped to the session, tenants resolved by immutable ids, composite tenant foreign keys, and RLS without the usual holes
+- Modeling: invariants in SQL, single source of truth, polymorphic owners, `ON DELETE` actions, and database primitives over ORM hooks
+- Migrations: non-blocking Postgres indexes and constraints, reviewing pending migrations, and dev databases that match production
+- Access and tenancy: ids scoped to the session, tenants resolved by immutable ids, composite tenant foreign keys, and hardened Postgres RLS
 - Concurrency: guarded writes, safe retries, fenced queue claims, and side effects after commit
-- Queries and scale: lossless driver decoding, `NULL`-safe predicates, bounded lists and keyset pages, foreign-key indexes, and round trips that don't grow with the data
+- Queries and scale: lossless driver decoding, `NULL`-safe predicates, bounded lists and keyset pagination, foreign-key indexes, and round trips that stay constant as data grows
 
-An audit tags each finding `(confirmed)` or `(lead)` and gives the smallest fix in the stack the project already uses. Checklists for an ORM, driver or runtime load only when the repository uses it. The skill itself is Markdown, with no code.
+Audit reports mark each finding `(confirmed)` or `(lead)` and give the smallest fix that fits the project's stack. Packs for an ORM, driver, or runtime load only when the repository uses it. The skill is plain Markdown, with no executable code.
 
 <br />
 
@@ -85,11 +85,13 @@ Audit this codebase's database layer with database-deslop and prioritize confirm
 Design the billing and webhook tables with database-deslop, including accept and reject SQL fixtures.
 ```
 
-In an audit, every table and migration a diff adds is held to the full modeling standard, and existing schema only to the rules whose violations are bugs rather than design choices. The report ends with a ledger of what was and wasn't checked. In design mode, the agent pairs each invariant with an accept and a reject SQL fixture, run on a scratch database with production's engine.
+During an audit, tables and migrations added in a diff must pass every rule, while existing schema is checked only against rules whose violations are bugs rather than design choices. Each report ends with a coverage ledger showing what was and wasn't checked. In design mode, the agent pairs each invariant with accept and reject SQL fixtures to run on a scratch database matching production's engine.
 
 <br />
 
 ## Rules
+
+Rules 8–11 apply in design mode and to schema a diff adds; the rest apply to all code in scope.
 
 ### Schema & modeling
 
@@ -161,16 +163,16 @@ In an audit, every table and migration a diff adds is held to the full modeling 
 
 | File | Contents |
 | --- | --- |
-| [`skills/database-deslop/SKILL.md`](skills/database-deslop/SKILL.md) | The audit and design workflow, and the rules |
-| [`skills/database-deslop/references/`](skills/database-deslop/references/) | The core guides, and a pack for each ORM, driver, dialect and runtime |
-| [`scripts/validate.mjs`](scripts/validate.mjs) | Zero-dependency repository, link, and guardrail validator |
+| [`skills/database-deslop/SKILL.md`](skills/database-deslop/SKILL.md) | Audit and design workflow and rule list |
+| [`skills/database-deslop/references/`](skills/database-deslop/references/) | Core reference guides and stack packs for each ORM, driver, dialect, and runtime |
+| [`scripts/validate.mjs`](scripts/validate.mjs) | Repository, link, and guardrail validator with no external dependencies |
 | [`tests/sql_fixtures.mjs`](tests/sql_fixtures.mjs) | Executable accept and reject SQL fixtures for Postgres, MySQL, and SQLite |
 
 <br />
 
 ## Verification
 
-Both scripts run on plain Node, with no dependencies:
+Both scripts run in plain Node with no dependencies:
 
 ```sh
 node scripts/validate.mjs

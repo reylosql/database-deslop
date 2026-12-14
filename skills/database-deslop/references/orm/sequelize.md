@@ -6,28 +6,30 @@ Load this pack when the repository uses `sequelize`.
 
 ## 1. Transactions and retries (#23, #28)
 
-Read the Sequelize setup for `Sequelize.useCLS(namespace)` before flagging anything. Without CLS, every query inside `sequelize.transaction(async (t) => ...)` has to pass `{ transaction: t }`, and one that doesn't runs on another connection. With CLS, a managed transaction, the callback form, passes `t` along by itself; an unmanaged `const t = await sequelize.transaction()` doesn't, and an async flow that loses the CLS context drops it too.
+Check the Sequelize setup for `Sequelize.useCLS(namespace)` before flagging transaction calls. Without CLS, every query inside `sequelize.transaction(async (t) => ...)` must pass `{ transaction: t }`, or it runs on another connection outside the transaction. With CLS enabled, the managed callback form propagates `t` automatically, but an unmanaged `const t = await sequelize.transaction()` does not, and an async flow that loses the CLS context drops it too.
 
-The global `retry` option retries a single statement, even inside a transaction. On Postgres the failed statement has already aborted the transaction, so every retry on that connection fails with `25P02`. Retry whole transactions on `40P01` and `40001`, and keep statement retries for autocommit.
+Sequelize's global `retry` option retries a single statement, even inside a transaction. On Postgres, the failed statement has already aborted the transaction, so subsequent retries on that connection fail with `25P02`. Retry whole transactions on `40P01` and `40001`, and keep statement retries for autocommit.
 
 - **Find:** `sequelize.transaction(` callbacks whose queries pass no `transaction:`, unmanaged transactions under CLS, and `retry:` in the Sequelize options.
 
 ## 2. Raw SQL, `findOrCreate` and includes (#20, #27, #37)
 
-`sequelize.query("... " + input)` and `Sequelize.literal(input)` put their input into the SQL; use `replacements` or `bind`, and a fixed list for identifiers.
+Both `sequelize.query("... " + input)` and `Sequelize.literal(input)` splice their input directly into the SQL. Use `replacements` or `bind` for values, and pick dynamic identifiers from a fixed list.
 
-`findOrCreate` is safe under concurrency only when a real `UNIQUE` constraint covers its `where:` columns, because Sequelize catches the `UniqueConstraintError` and reads the row again. Without a `transaction` option and without CLS, it opens a transaction of its own, which inside a caller's transaction takes a second connection.
+In Sequelize, `findOrCreate` is safe under concurrency only when a `UNIQUE` constraint covers its `where:` columns, because it catches `UniqueConstraintError` and reads the row again. Without a `transaction` option or CLS, `findOrCreate` opens a separate transaction, which takes a second connection if called inside an outer transaction.
 
-`include: [{ model: OrderItem }, { model: Shipment }]` joins both to-many relations in one query and multiplies their rows, unless each `hasMany` include sets `separate: true`.
+An include like `include: [{ model: OrderItem }, { model: Shipment }]` joins both to-many relations in one query and multiplies their rows unless each `hasMany` include sets `separate: true`.
 
 ## 3. Migrations and rolling deploys (#13, #14, #15)
 
-`sequelize.sync({ alter: true })` and `sequelize.sync({ force: true })` belong in test helpers only; production applies versioned migrations with `umzug` or `sequelize-cli`. Both run `up()` without a transaction, so a migration is atomic only if it wraps itself in `queryInterface.sequelize.transaction(...)`, and `CREATE INDEX CONCURRENTLY` works in any file that doesn't. Neither takes a lock, so two deploys that start together can both run the same migration.
+Keep `sequelize.sync({ alter: true })` and `sequelize.sync({ force: true })` in test helpers only; production should apply versioned migrations through `umzug` or `sequelize-cli`.
 
-Sequelize names every model attribute in its queries. Dropping a column in the release that removes its attribute breaks every query from the previous release during a rolling deploy; remove the attribute one release before the column.
+Both `umzug` and `sequelize-cli` run `up()` without a transaction, so a migration is atomic only when it wraps its statements in `queryInterface.sequelize.transaction(...)`. That also means `CREATE INDEX CONCURRENTLY` works in any file without that wrapper. Neither tool takes a migration lock, so two deploys starting together can both run the same migration.
+
+Because Sequelize names every model attribute in its queries, dropping a column in the same release that removes its attribute breaks queries from the previous release during a rolling deploy. Remove the attribute one release before dropping the column.
 
 ## 4. Decoding (#7, #33)
 
-Sequelize registers its own `pg` parsers for the types it maps, returning `DATE` as a `'YYYY-MM-DD'` string and `NUMERIC` as a string, and leaves the rest to `pg-types`' global parsers, which return `int8` as a string and `timestamptz` as a `Date`. A global `pg.types.setTypeParser` therefore reaches every type Sequelize doesn't map.
+Sequelize registers custom `pg` parsers for the types it maps, returning `DATE` as a `'YYYY-MM-DD'` string and `NUMERIC` as a string. All other types fall through to `pg-types`' global parsers, which return `int8` as a string and `timestamptz` as a `Date`, so a global `pg.types.setTypeParser` affects any type Sequelize doesn't map.
 
-A nested JSON `where` compiles to `(col #>> '{a,b}')`; index that expression, not `col -> 'a'`.
+A nested JSON `where` compiles to `(col #>> '{a,b}')`, so index that expression instead of `col -> 'a'`.

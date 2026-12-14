@@ -250,7 +250,7 @@ Queues outside SQL need the same claim. A Redis stream needs a consumer group wi
 
 Keep network calls out of transactions. A call to Stripe, an email provider or an LLM can take seconds, and for all that time it holds a connection and every lock the transaction has taken. If the transaction then rolls back, the email has still gone out.
 
-The reverse matters too: don't announce a change before it has committed. This sends the cancellation webhook even if the update after it fails, or loses a race with another request:
+Don't announce a change before it has committed, either. This sends the cancellation webhook even if the update after it fails, or loses a race with another request:
 
 ```ts
 await sendCancelWebhooks(booking);
@@ -259,13 +259,13 @@ await prisma.booking.update({ where: { id }, data: { status: "CANCELLED" } });
 
 Write, commit, and then make the call, with an idempotency key so that a retry doesn't charge or email twice. The same goes for Next.js's `after()` or a job pushed onto a queue: schedule it after the commit. If the call has to happen even when the process dies in between, write it to a [transactional outbox](https://microservices.io/patterns/data/transactional-outbox.html) table in the same transaction, and let a worker that claims rows with a lease send it.
 
-There's one exception: a call that must not run twice at once. Two concurrent OAuth token refreshes invalidate each other, so hold a row or advisory lock across that one call, put a timeout on it, and check the state again once the lock is taken. Moving that call after the commit brings the race back.
+A call that must not run twice at once is the exception. Two concurrent OAuth token refreshes invalidate each other, so hold a row or advisory lock across that one call, put a timeout on it, and check the state again once the lock is taken. Moving that call after the commit brings the race back.
 
-Undoing your own writes needs the same care. If an external call fails and the code restores a saved copy of the row, it overwrites whatever another request changed in the meantime; check a version column when restoring it.
+If an external call fails and the code restores a saved copy of the row, it overwrites whatever another request changed in the meantime; check a version column when restoring it.
 
-Derived state has the same problem. If a job rebuilds permission rules, an entitlement cache or a search index after the commit, readers see stale data until it runs, and for good if the job is lost. Enqueue the rebuild through the outbox, or reconcile on a schedule. For anything that grants access, read the source row as well.
+If a job rebuilds permission rules, an entitlement cache or a search index after the commit, readers see stale data until it runs, and for good if the job is lost. Enqueue the rebuild through the outbox, or reconcile on a schedule. For anything that grants access, read the source row as well.
 
-Last, don't mark a webhook's event handled until the work it asks for is done. Say an `invoice.paid` handler marks the invoice `completed` and then sets up the customer's domain. If the setup fails, the provider retries, the handler sees `completed` and skips the work, and the customer has paid for a domain they don't have. Claim the invoice with a conditional update, set up the domain, and only then mark it completed.
+Don't mark a webhook's event handled until the work it asks for is done. Say an `invoice.paid` handler marks the invoice `completed` and then sets up the customer's domain. If the setup fails, the provider retries, the handler sees `completed` and skips the work, and the customer has paid for a domain they don't have. Claim the invoice with a conditional update, set up the domain, and only then mark it completed.
 
 - **Find:**
   - `fetch(`, `stripe.`, `resend.`, `openai.`, `sendEmail` or a webhook sender inside a `transaction(` body, or before the write that changes the state

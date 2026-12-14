@@ -75,20 +75,20 @@ Matching the repository's id alone isn't enough. A transferred repository keeps 
 
 ## 3. Missing filter values (#19)
 
-If a value that scopes a query is missing, the query should fail, not quietly lose that condition. Several TypeScript query layers do the second.
+If a value that scopes a query is missing, the query should fail. Several TypeScript query layers drop the condition instead.
 
 Prisma reads `undefined` as "no filter" unless `strictUndefinedChecks` is on. With `teamId` undefined, `findFirst({ where: { id, teamId } })` finds the row by `id` alone, and `updateMany({ where: { teamId } })` updates every row in the table. Relation filters are harder to predict: in `{ OR: [{ userId }, { parent: { is: { teamId } } }] }` the second branch matches every row that has a parent, while the shorthand `{ parent: { teamId } }` simply disappears from the `OR`. When in doubt, turn on query logging (`log: ["query"]`) and read the SQL.
 
-The others have their own versions. Drizzle ignores `.where(undefined)`, and `and(undefined, undefined)` is itself `undefined`. MikroORM's `ignoreUndefinedInQuery: true` strips `undefined` keys at any depth, in updates and deletes too, so a helper that adds a `WHERE` only when it has something in it ends up touching the whole table. Kysely won't drop anything for you, but its builders are immutable, so forgetting to use the result of `.where()` has the same effect. Knex rejects `undefined` outright; its catch is that `.where(col, null)` becomes `IS NULL`.
+Drizzle ignores `.where(undefined)`, and `and(undefined, undefined)` is itself `undefined`. MikroORM's `ignoreUndefinedInQuery: true` strips `undefined` keys at any depth, in updates and deletes too, so a helper that adds a `WHERE` only when it has something in it ends up touching the whole table. Kysely won't drop anything for you, but its builders are immutable, so forgetting to use the result of `.where()` has the same effect. Knex rejects `undefined` outright; its catch is that `.where(col, null)` becomes `IS NULL`.
 
-A guard of your own, like an extension that refuses `undefined` in `deleteMany`, helps, but only for the operations and nesting it checks, and only on the clients that load it. The real fix is to parse the scoping values before building the query, so a missing one throws:
+A guard of your own, like an extension that refuses `undefined` in `deleteMany`, helps, but only for the operations and nesting it checks, and only on the clients that load it. Parsing the scoping values before building the query catches all of it, because a missing one throws:
 
 ```ts
 const teamId = z.number().parse(input.teamId);
 await prisma.eventType.updateMany({ where: { teamId }, data: { hidden: true } });
 ```
 
-A related mistake is passing a request body straight to `where:` or `data:`. In `where`, a caller can send an operator object like `{ "apiKey": { "not": "" } }`; in `data`, they can set `role` or `tenantId`.
+Don't pass a request body straight to `where:` or `data:` either. In `where`, a caller can send an operator object like `{ "apiKey": { "not": "" } }`; in `data`, they can set `role` or `tenantId`.
 
 - **Find:**
   - optional chaining or `?:` feeding a `where:`

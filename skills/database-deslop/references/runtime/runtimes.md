@@ -1,61 +1,59 @@
 # Runtimes, poolers, & framework caching stack pack
 
-*Verified: 2026-12-11 (Cloudflare Workers/Hyperdrive/D1, Vercel Functions and Fluid compute, Node serverless, Bun, PgBouncer, Next.js `'use cache'`)*
+*Verified: 2026-12-14 (Cloudflare Workers, Hyperdrive and D1, Vercel Functions and Fluid compute, Node serverless, Bun, PgBouncer, Next.js `'use cache'`)*
 
-Load this pack when the repository deploys to serverless/edge runtimes, uses a connection pooler, or caches DB reads at the framework layer.
+Load this pack when the repository deploys to a serverless or edge runtime, connects through a pooler, or caches database reads in the framework.
 
-## 1. Cloudflare Workers + Hyperdrive (do NOT apply Node pool rules here)
+## 1. Cloudflare Workers and Hyperdrive (#31)
 
-- **Per-request client is REQUIRED:** Cloudflare Workers cannot share TCP sockets across isolated requests. Creating `new Client({ connectionString: env.HYPERDRIVE.connectionString })` or `postgres(env.HYPERDRIVE.connectionString)` inside `fetch()` (and closing it via `ctx.waitUntil(client.end())`) is the **correct** pattern. Do **not** flag it as a pool-per-request defect.
-- **Prepared statements work on Hyperdrive:** Hyperdrive natively supports named prepared statements. Do **not** tell users to set `prepare: false` on Hyperdrive — disabling prepared statements adds unnecessary round-trip latency.
+A Worker can't share a TCP socket between requests, so the Node rule of one pool per process doesn't apply. Creating `new Client({ connectionString: env.HYPERDRIVE.connectionString })` or `postgres(env.HYPERDRIVE.connectionString)` inside `fetch()`, and closing it with `ctx.waitUntil(client.end())`, is the right pattern. Hyperdrive supports named prepared statements, and turning them off with `prepare: false` only adds round trips.
 
-## 2. PgBouncer / Supabase / Neon transaction pooling
+- **Clear:** A client per request inside a Worker's `fetch`, and no `prepare: false` on Hyperdrive.
 
-When `DATABASE_URL` routes through a transaction-mode pooler (e.g., PgBouncer `pool_mode = transaction`, Supabase port `6543`, Neon `-pooler` hostname):
+## 2. Transaction poolers (#22, #31)
 
-- **Session state breaks or leaks:** Bare `SET app.tenant_id = ...`, session-level `SET lock_timeout`, `CREATE TEMP TABLE`, `LISTEN/NOTIFY`, and session advisory locks (`pg_advisory_lock`) persist on whichever backend connection the pooler assigns to the **next** tenant's request.
-  - **Fix:** Always use `SET LOCAL` and `pg_advisory_xact_lock` inside an explicit `BEGIN ... COMMIT` transaction.
-- **Prepared statements:** If the pooler does not support protocol-level prepared statements (PgBouncer < 1.21 or `max_prepared_statements = 0`), configure `prepare: false` on `postgres.js` or `?pgbouncer=true` on Prisma.
-- **Migrations:** Point migration commands (`prisma migrate deploy`, Drizzle `migrate`) at the **direct** (non-pooled) connection URL so transactional locks and session settings work reliably.
+When `DATABASE_URL` goes through a pooler in transaction mode, such as PgBouncer with `pool_mode = transaction`, Supabase's port `6543` or a Neon `-pooler` host, session state doesn't belong to the request that set it. A bare `SET app.tenant_id = ...`, a session-level `SET lock_timeout`, `CREATE TEMP TABLE`, `LISTEN` and a session advisory lock (`pg_advisory_lock`) stay on the server connection, which the pooler hands to another tenant's request next. Use `SET LOCAL` and `pg_advisory_xact_lock` inside an explicit `BEGIN ... COMMIT`.
 
-## 3. Stateless HTTP drivers (Cloudflare D1, Neon HTTP)
+A pooler without support for prepared statements, PgBouncer before 1.21 or with `max_prepared_statements = 0`, needs `prepare: false` on `postgres.js` or `?pgbouncer=true` on Prisma. Point migration commands, such as `prisma migrate deploy` and Drizzle's `migrate`, at the direct connection URL, so their locks and session settings hold.
 
-- `@neondatabase/serverless` HTTP (`neon(...)`), Cloudflare D1, and supabase-js (PostgREST) do **not** support interactive multi-round-trip `BEGIN ... COMMIT` transactions.
-- **Flag:** Sequential `await` writes assuming transactional atomicity on HTTP drivers, or calling `db.transaction(...)` where unsupported.
-- **Fix:** Use `db.batch([...])` (single atomic HTTP round trip) for multi-write units that don't branch in JS, or switch to the WebSocket `Pool` driver when interactive read-then-write transactions are required.
+- **Find:** `SET ` without `LOCAL` in request code, `pg_advisory_lock(`, and `LISTEN` on a pooled URL.
 
-## 4. Next.js `'use cache'` / `unstable_cache` / shared caches (`unscoped-id`)
+## 3. HTTP drivers (#23)
 
-A perfectly tenant-scoped SQL query still causes a cross-tenant data leak if a shared cache wraps it without keying on tenant/user identity:
+Neon's HTTP driver (`neon(...)` from `@neondatabase/serverless`), Cloudflare D1 and supabase-js have no interactive `BEGIN ... COMMIT`. A sequence of `await`ed writes commits one at a time, and `db.transaction(...)` fails or isn't offered. Use `db.batch([...])`, one atomic request, for writes with no JavaScript decision between them, or Neon's WebSocket `Pool` when a transaction has to read and then write.
+
+## 4. Shared caches (#17)
+
+A query scoped to its tenant still leaks across tenants when a shared cache in front of it doesn't key on the tenant:
 
 ```ts
-// BAD: shared cache key omits tenantId — tenant A populates the cache, tenant B reads tenant A's rows!
+// The cache key omits tenantId, so tenant B is served the rows tenant A cached
 const getRecentInvoices = (tenantId: string) =>
   unstable_cache(
     () => db.select().from(invoices).where(eq(invoices.tenantId, tenantId)),
-    ["recent-invoices"], // missing tenantId in keyParts!
+    ["recent-invoices"],
     { tags: ["invoices"] },
   )();
 ```
 
-- **Clear:** A cached function whose result is a global aggregate (install counts, a public catalog) needs no tenant key.
-- **Check:** Verify every `unstable_cache(fn, keyParts)`, `'use cache'` function (making sure `tenantId` is an explicit argument rather than closed-over/omitted), Redis `get/set`, or CDN-cached route handler includes `tenantId` (and user/role scope when rows are user-private) explicitly in the cache key and invalidation tags, and never caches tenant responses with `Cache-Control: public`.
+Every `unstable_cache(fn, keyParts)`, `'use cache'` function, Redis `get` and `set`, and CDN-cached route needs the tenant in its key and its invalidation tags, and the user or role too where rows are private to a user. A `'use cache'` function takes `tenantId` as an argument rather than closing over it, and a tenant's response is never sent with `Cache-Control: public`.
 
-## 5. Node serverless (Vercel Functions / AWS Lambda)
+- **Clear:** A cached global aggregate, such as an install count or a public catalog.
 
-- **One request per instance (Lambda, classic Vercel):** a default `Pool({ max: 20 })` across 50 warm instances opens 1,000 connections and exhausts `max_connections`. Reuse a module-scope pool with a small `max`, or route through PgBouncer, Hyperdrive, or a managed pooler.
-- **Many requests per instance (Vercel Fluid compute, the default for new projects):** one instance serves concurrent requests from one module-scope pool, so the risk is in-instance starvation as well as `max_connections`. Size `max` for in-instance concurrency, always set `connectionTimeoutMillis`, and call `attachDatabasePool(pool)` from `@vercel/functions` (experimental) so idle clients close before the instance suspends.
-- **Prisma** sizes its pool with `connection_limit` and `pool_timeout` in the URL; `max` applies only to `pg` and `mysql2` pools.
-- **Always** set `idleTimeoutMillis` and `connectionTimeoutMillis`, and keep transactions to one checkout per request (a nested checkout doubles the connections each request needs).
+## 5. Node serverless (#31)
 
-## 6. Long-lived servers and Bun
+On Lambda and classic Vercel Functions, each instance serves one request at a time, so a default `Pool({ max: 20 })` across 50 warm instances opens 1,000 connections and exhausts `max_connections`. Keep a module-scope pool with a small `max`, or connect through PgBouncer, Hyperdrive or a managed pooler.
 
-- **Bun and Node containers** hold a module-scope pool for the process lifetime; the Node pool rules apply unchanged. Check sub-pools per role (web, workers, cron) against the pooler's and the database's connection budgets.
-- **Read replicas:** a read routed to a replica right after a write on the primary can miss it. Route read-your-writes paths (the page after a form submit, a check before a write) to the primary, and document the staleness each replica read accepts.
+Vercel's Fluid compute, the default for new projects, serves concurrent requests from one instance and one module-scope pool, so requests in the same instance can also starve each other. Size `max` for that concurrency, always set `connectionTimeoutMillis`, and call `attachDatabasePool(pool)` from `@vercel/functions`, an experimental API, so idle clients close before the instance suspends. Prisma sizes its pool with `connection_limit` and `pool_timeout` in the URL; `max` applies to `pg` and `mysql2` pools only. Set `idleTimeoutMillis` and `connectionTimeoutMillis`, and keep each request to one checkout, since a nested checkout doubles the connections a request needs.
 
-## 7. Background work on Vercel
+## 6. Long-lived servers and Bun (#31)
 
-- **Crons have no single-flight.** A cron whose `maxDuration` exceeds its schedule interval overlaps itself; take a lock released in `finally`, or make each entry idempotent.
-- **`waitUntil` is best-effort.** Never put a consume-once write (deleting a used OAuth code, marking a token spent) in it; do that before responding.
-- **Hosted queues** (QStash and the like) are the claim mechanism for background jobs: set their deduplication id and parallelism rather than assuming one delivery.
+Bun and Node containers hold a module-scope pool for the life of the process, and the Node pool rules apply as they are. Check separate pools per role, such as web, workers and cron, against the pooler's and the database's connection limits.
 
+## 7. Read replicas (#24)
+
+A read sent to a replica right after a write on the primary can miss the write. Send reads that must see the user's own write, such as the page after a form submit or a check before a write, to the primary, and write down how stale each replica read may be.
+
+## 8. Background work on Vercel (#29, #30)
+
+A Vercel cron whose `maxDuration` is longer than its schedule's interval can overlap itself; take a lock released in `finally`, or make each entry idempotent. `waitUntil` is best-effort, so a write that must happen exactly once, such as deleting a used OAuth code or marking a token spent, happens before the response instead. Hosted queues such as QStash are the claim mechanism for background jobs; set their deduplication id and parallelism rather than assuming one delivery.

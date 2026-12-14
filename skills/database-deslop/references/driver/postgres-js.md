@@ -1,23 +1,25 @@
 # `postgres.js` stack pack
 
-*Verified: 2026-12-09 (`postgres` 3.x)*
+*Verified: 2026-12-14 (`postgres` 3.x and 4.2)*
 
 Load this pack only when the repository uses `postgres` (`postgres.js`).
 
-## 1. Raw SQL and transactions (`raw-sql-injection`, `tx-escape`)
+## 1. Raw SQL and transactions (#20, #23)
 
-- **Tagged templates vs `sql.unsafe`:** Tagged templates `` `` sql`select * from tasks where id = ${id}` `` `` parameterize safely. Flag `sql.unsafe(...)` when fed interpolated strings or non-allowlisted identifiers.
-- **Outer `sql` inside `sql.begin`:** Inside `await sql.begin(async (tx) => ...)`, every query must call `tx`, never the outer `sql` handle (`tx-escape`).
+A tagged template, `` sql`select * from tasks where id = ${id}` ``, binds its values. `sql.unsafe(...)` puts its input into the SQL, so trace what reaches it. Inside `await sql.begin(async (tx) => ...)`, every query goes through `tx`, never the outer `sql`. `sql.reserve()` pins one connection for session state; release it in `finally`.
 
-## 2. Prepared statements, poolers, and runtime types
+- **Find:** `sql.unsafe(` with an interpolated string, and the outer `sql` used inside a `sql.begin` callback.
 
-- **Prepared statements & poolers:** `postgres.js` enables prepared statements (`prepare: true`) by default. On PgBouncer transaction pooling (without protocol prepared-statement support), set `prepare: false`. **Exception:** Cloudflare Hyperdrive supports named prepared statements — do not flag missing `prepare: false` on Hyperdrive (see [../runtime/runtimes.md](../runtime/runtimes.md)).
-- **`int8` / `numeric` strings:** Like `pg`, `postgres.js` returns `int8` and `numeric` as strings by default unless custom `types` are registered.
+## 2. Decoding (#7)
 
-## 3. Connection options
+Like `pg`, `postgres.js` returns `int8` and `numeric` as strings unless custom `types` are registered. It parses a zoneless `timestamp` (OID 1114) in the process's time zone, while Drizzle on top of it parses the same column as UTC, so the two can disagree.
 
-- **`fetch_types: false`** skips the startup type lookup (needed behind some poolers), but then array parameters and array results lose their element types: a single array parameter (`where id = any(${ids})`) can fail with `22P02`. Cast in SQL (`${ids}::bigint[]`) or keep `fetch_types` on.
-- **Server settings go in `connection`:** `postgres(url, { connection: { TimeZone: "UTC", statement_timeout: 10000, idle_in_transaction_session_timeout: 30000 } })` sends them as startup parameters. PgBouncer rejects unknown startup parameters unless `ignore_startup_parameters` lists them; use per-transaction `SET LOCAL` there.
-- **Lifetimes:** set `idle_timeout` and `max_lifetime` so connections recycle across failovers.
-- **Reserved connections:** `sql.reserve()` pins one connection for session state; release it in `finally`.
-- **Timestamps:** zoneless `timestamp` (OID 1114) is parsed in the process's local zone; Drizzle on top parses it as UTC, so the two can disagree on one column.
+`fetch_types: false` skips the type lookup at connect, which some poolers need, but array parameters and results then lose their element types, and a single array parameter such as `where id = any(${ids})` can fail with `22P02`. Cast in SQL (`${ids}::bigint[]`), or keep `fetch_types` on.
+
+## 3. Connections and poolers (#31)
+
+`postgres.js` prepares statements by default (`prepare: true`). Behind PgBouncer in transaction mode without prepared-statement support, set `prepare: false`. Cloudflare Hyperdrive supports named prepared statements, so it needs no such setting ([runtime/runtimes.md](../runtime/runtimes.md)).
+
+`postgres(url, { connection: { TimeZone: "UTC", statement_timeout: 10000, idle_in_transaction_session_timeout: 30000 } })` sends server settings as startup parameters. PgBouncer refuses startup parameters it doesn't know unless `ignore_startup_parameters` lists them; behind it, set them per transaction with `SET LOCAL`. Set `idle_timeout` and `max_lifetime` so connections are replaced after a failover.
+
+- **Clear:** No `prepare: false` on Hyperdrive.

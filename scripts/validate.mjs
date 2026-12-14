@@ -137,6 +137,17 @@ function validate() {
       if (seen.has(k)) errors.push(`Duplicate rule title in SKILL.md: ${r.title}`);
       seen.add(k);
     }
+    // The README lists the rules by hand, so it must name the same titles in the same order.
+    if (fs.existsSync(README_MD)) {
+      const readme = fs.readFileSync(README_MD, "utf8");
+      const section = readme.split(/^## Rules$/m)[1]?.split(/^## /m)[0] ?? "";
+      const listed = [...section.matchAll(/^(\d+)\.\s+(.+)$/gm)].map((m) => `${m[1]}. ${m[2].trim()}`);
+      const expectedList = rules.map((r) => `${r.num}. ${r.title}`);
+      if (JSON.stringify(listed) !== JSON.stringify(expectedList)) {
+        const first = expectedList.findIndex((t, i) => listed[i] !== t);
+        errors.push(`README.md rule list differs from SKILL.md at '${expectedList[first] ?? listed[first]}' (README has '${listed[first] ?? "nothing"}')`);
+      }
+    }
   }
 
   // 3. Ensure skills/database-deslop stays pure Markdown + agent manifest (no bundled executable scripts)
@@ -224,6 +235,16 @@ function validate() {
   for (const pack of stackPacks) {
     if (!directFromSkill.has(path.resolve(pack))) {
       errors.push(`Stack pack not directly linked from SKILL.md: ${path.relative(ROOT, pack)}`);
+    }
+  }
+
+  // Findings cite rules by number; a kebab-case tag such as (`tx-escape`) is a retired taxonomy.
+  const slugTagRe = /\(`[a-z]+(?:-[a-z]+)+`\)/;
+  for (const ref of refFiles) {
+    for (const { lineno, line } of stripCodeBlocks(fs.readFileSync(ref, "utf8"))) {
+      if (slugTagRe.test(line)) {
+        errors.push(`${path.relative(ROOT, ref)}:${lineno}: cite the rule as (#N), not a slug tag`);
+      }
     }
   }
 

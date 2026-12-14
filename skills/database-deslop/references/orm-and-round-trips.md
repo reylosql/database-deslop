@@ -1,6 +1,6 @@
 # Round Trips & Single-Statement SQL
 
-A query count that grows with the data is the most common way a correct page becomes a slow one. This guide covers those cases (Rules 36–37), and gives single-statement replacements for them. Collapse queries only when their number grows with the data, when they open a race, or when they sit on a hot path someone has measured. Two or three constant queries are not worth merging into one statement with a worse plan.
+A query count that grows with the data is the most common way a correct page becomes a slow one. This guide covers those cases (Rules 36–37), and gives single-statement replacements for them. Two or three constant queries are not worth merging into one statement with a worse plan.
 
 ## Contents
 

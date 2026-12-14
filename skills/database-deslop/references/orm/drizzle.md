@@ -1,59 +1,58 @@
 # Drizzle stack pack
 
-*Verified: 2026-12-09 (Drizzle ORM 0.3x–0.4x / drizzle-kit; Postgres, MySQL, SQLite)*
+*Verified: 2026-12-14 (drizzle-orm 0.45 and drizzle-kit; Postgres, MySQL, SQLite)*
 
 Load this pack only when the repository uses `drizzle-orm` or `drizzle-kit`.
 
-## 1. `.where(undefined)` silently drops the filter (`undefined-filter`)
+## 1. Filters that drop on `undefined` (#19)
 
-Drizzle's `.where(undefined)` is a no-op that omits the `WHERE` clause completely. `and(undefined, undefined)` also returns `undefined`:
+`.where(undefined)` leaves the `WHERE` clause out entirely, and `and(undefined, undefined)` returns `undefined`, so a missing scope turns a write into a write to every row:
 
 ```ts
-// BAD: when tenantId is undefined, deletes every row in the table
+// When tenantId is undefined, this deletes every row in the table
 await db.delete(invoices).where(tenantId ? eq(invoices.tenantId, tenantId) : undefined);
 ```
 
-- **Check:** Inspect every `.where(...)` passing an optional helper, conditional ternary returning `undefined`, or `and(...conditions)` where `conditions` can all be `undefined` (especially on `.update()` and `.delete()`).
-- **Fix:** Validate required predicates before building the query; for dynamic filters, require at least one concrete tenant/scope predicate outside the optional array.
+Validate the values that scope a query before building it. For dynamic filters, keep at least one required tenant or owner predicate outside the optional array.
 
-## 2. Type assertions that enforce nothing in SQL
+- **Find:** `.where(` with a ternary or helper that can return `undefined`, and `and(...conditions)` where every condition is optional, above all on `.update()` and `.delete()`.
 
-- **`$type<T>()` and `` `` sql<T>`...` `` ``** are pure TypeScript casts. They emit zero SQL constraints and do not transform driver output at runtime.
-  - Classic counterexample on `pg`: `` `` sql<number>`count(*)` `` `` returns `"42"` (a string) at runtime, so `row.count + 1 === "421"`. Use `` `` sql<number>`count(*)::int` `` `` or `.mapWith(Number)`. A result already wrapped in `Number(...)` at the read is fine.
-  - A `$type<>()` on a JSON column that a `CHECK` already constrains, or whose shape no code branches on, is a lead at most.
-- **`sql.raw(input)`** injects raw SQL without parameterization. Flag any non-literal input to `sql.raw()`, or dynamic identifiers built without an explicit allowlist.
+## 2. Types that enforce nothing (#1, #7, #20)
 
-## 3. Transactions (`tx-escape`, `tx-external-io`)
+`$type<T>()` and `` sql<T>`...` `` are TypeScript casts. They create no constraint, and they don't convert what the driver returns. On `pg`, `` sql<number>`count(*)` `` returns the string `"42"`, so `row.count + 1` is `"421"`; write `` sql<number>`count(*)::int` `` or add `.mapWith(Number)`. A `$type<>()` on a JSON column that a `CHECK` already constrains, or whose shape no code branches on, is a lead at most.
 
-- **Outer `db` inside `tx`:** Inside `db.transaction(async (tx) => ...)`, every query must call `tx`, not the imported `db`.
-- **Unawaited promises / swallowed errors:** `items.forEach(async (item) => tx.insert(...))` escapes the transaction callback. Catching a database error inside `tx` without rethrowing or calling `tx.rollback()` commits partial work (or hits Postgres `25P02`).
-- **`better-sqlite3` driver:** Drizzle wraps `better-sqlite3` synchronously — returning an `async` callback to `db.transaction(...)` throws at runtime and can leave post-`await` writes committed after rollback. Keep `better-sqlite3` transaction callbacks strictly synchronous (no `async`/`await`).
-- **HTTP drivers (`neon-http`, Cloudflare D1):** Interactive `db.transaction()` is unsupported or disabled on stateless HTTP drivers; use `db.batch([...])` for atomic multi-statement writes.
+`sql.raw(input)` puts its input into the SQL as written. Build a dynamic identifier with `sql.identifier(name)` from a fixed list instead.
 
-## 4. Upsert return values and conflict targets (`upsert-mismatch`)
+- **Find:** `$type<`, `` sql<number> `` over `count(` or `sum(`, and `sql.raw(` with anything but a literal.
+- **Clear:** A result wrapped in `Number(...)` where it's read.
 
-- **`onConflictDoNothing().returning()` returns `[]` on conflict:** Destructuring `const [row] = await db.insert(...).onConflictDoNothing().returning()` yields `undefined` when the row already existed. Either handle `undefined` (re-select) or use `onConflictDoUpdate` when you need the row back.
-- **Untargeted `onConflictDoNothing()`** matches any unique constraint, partial ones and the primary key included, and needs no `targetWhere`.
-- **Partial unique indexes:** If the backing unique index has a `WHERE` predicate (e.g., `WHERE deleted_at IS NULL`), `onConflictDoNothing({ target: ..., targetWhere: ... })` must pass a matching `targetWhere`, or Postgres raises `42P10`.
+## 3. Transactions and locks (#23, #24, #27)
 
-## 5. Migrations and `drizzle-kit` hazards
+Inside `db.transaction(async (tx) => ...)`, every query goes through `tx`, not the imported `db`. Catching a database error inside the callback without rethrowing it or calling `tx.rollback()` commits the work done so far.
 
-- **Confirm the runner first.** Many repos keep `drizzle-kit` for `generate` and apply SQL with their own script; judge transaction scope from that script ([../migrations-and-ddl.md](../migrations-and-ddl.md#2-how-each-tool-runs-migrations)).
-- **`drizzle-kit push` in production:** Flag `drizzle-kit push` in production deploy pipelines; it diffs live schema directly and can drop columns/tables. Production should run versioned SQL migrations (`drizzle-kit generate` + `migrate`).
-- **Interactive rename traps:** When renaming a column or table, `drizzle-kit generate` prompts whether it is a rename or create+drop; inspect the generated `.sql` file for unexpected `DROP COLUMN` + `ADD COLUMN` pairs that wipe existing data.
-- **SQLite rebuilds:** drizzle-kit emits `PRAGMA foreign_keys=OFF; ... DROP TABLE x; ALTER TABLE __new_x RENAME TO x; PRAGMA foreign_keys=ON;`. Inside the migrator's transaction both pragmas do nothing, so `DROP TABLE` on a referenced parent cascades into its children. Flag any pending migration that rebuilds a referenced table; the fix is turning `foreign_keys` off on the runner's connection before `migrate()` and running `PRAGMA foreign_key_check` after.
-- **Custom SQL migrations:** Use `npx drizzle-kit generate --custom` for primitives Drizzle cannot express cleanly (`EXCLUDE`, triggers, `NOT VALID` constraints, data backfills). Postgres RLS policies and views can be declared with `pgPolicy`, `.enableRLS()` and `pgView`.
-- **One transaction for every pending migration:** Drizzle's `migrate()` wraps **all** pending migrations in a single transaction, not one per file (on Postgres, and with a deferred `BEGIN` on the synchronous SQLite migrator), so one failure rolls back the whole batch. Postgres rejects `CREATE INDEX CONCURRENTLY` inside it. Some repos end the transaction mid-file with `COMMIT;` plus `--> statement-breakpoint`; everything after that line runs outside any transaction and must be idempotent (and guard against leftover `INVALID` indexes). Otherwise run concurrent builds as a separate step. `migrate()` takes no lock, so two deploys that start together can both apply the same pending files.
+On `better-sqlite3`, Drizzle's transactions are synchronous. An `async` callback throws, the work before its first `await` rolls back, and everything after it runs outside any transaction, each statement committing on its own. Keep those callbacks free of `await`. The HTTP drivers, `neon-http` and Cloudflare D1, have no interactive transactions; use `db.batch([...])` for writes that belong together.
 
-## 6. Locking and conflict helpers
+`.for("update")`, or `.for("update", { skipLocked: true })` for a queue, locks the selected rows; call it on `tx`. On SQLite, pass `db.transaction(fn, { behavior: "immediate" })` when the callback reads before it writes.
 
-- **Row locks:** `.for("update")` / `.for("update", { skipLocked: true })` on a select inside `db.transaction` (on `tx`).
-- **Guarded upserts:** `onConflictDoUpdate({ target, set, setWhere })` updates only when the predicate holds, which is how a stale claim is stolen without overwriting a fresh one. The partial-index predicate is `targetWhere` (older versions call it `where`).
-- **Identifiers:** build dynamic identifiers with `sql.identifier(name)` from an allowlist, never `sql.raw(name)`.
-- **SQLite write transactions:** pass `db.transaction(fn, { behavior: "immediate" })` when the callback reads before it writes. SQLite `integer({ mode: "timestamp" })` stores whole seconds, so ordering and keyset cursors on it need an `id` tiebreaker (or `mode: "timestamp_ms"`).
-- **Timestamps:** Drizzle parses zoneless `timestamp` as UTC while `postgres.js` alone parses it in the process's local zone; raw `db.execute` reads and Drizzle reads of the same column can disagree.
+`onConflictDoNothing().returning()` returns an empty array when the row already existed, so `const [row] = ...` gives `undefined`; handle it by reading the row again, or use `onConflictDoUpdate` when the row is needed. An untargeted `onConflictDoNothing()` matches any unique constraint, the primary key and partial indexes included. A target backed by a partial unique index needs the matching `targetWhere` (`where` in older versions), or Postgres raises `42P10`. `onConflictDoUpdate({ target, set, setWhere })` updates only when its predicate holds, which is how a stale claim is taken over without overwriting a fresh one.
 
-## 7. Query shape (avoid false alarms)
+## 4. Migrations (#12, #13, #15)
 
-- Do not flag 2–3 constant sequential queries or Drizzle relational `db.query.*.findMany({ with: ... })` without checking the emitted SQL and cardinality.
-- Flag real N+1 loops (`for` / `Promise.all(rows.map(...))` executing queries per parent row), row-by-row `insert` loops where a single `.values(batch)` works, and unbounded list endpoints missing `.limit(...)`.
+Many repositories keep `drizzle-kit` for `generate` and apply the SQL with a script of their own, so confirm which runs before judging the transaction scope ([migrations-and-ddl.md](../migrations-and-ddl.md#2-how-each-tool-runs-migrations)).
+
+Drizzle's `migrate()` wraps every pending migration in one transaction, not one per file: on Postgres, and with a deferred `BEGIN` on the synchronous SQLite migrator. One failure rolls back the whole batch, and Postgres refuses `CREATE INDEX CONCURRENTLY` inside it. Some repositories end the transaction partway through a file with `COMMIT;` and `--> statement-breakpoint`. Everything after that line runs outside any transaction, so it has to be safe to run twice and to find an `INVALID` index left by a failed build; otherwise, run concurrent builds as a separate step. `migrate()` takes no lock, so two deploys that start together can both apply the same pending files.
+
+When a column or table is renamed, `drizzle-kit generate` asks whether it's a rename or a drop and a create. Read the generated SQL for a `DROP COLUMN` and `ADD COLUMN` pair that loses the column's data. `drizzle-kit push` compares the live schema directly and can drop columns and tables, so it never runs in a production deploy; production applies versioned migrations from `drizzle-kit generate`.
+
+`pgPolicy`, `.enableRLS()` and `pgView` declare Postgres RLS policies and views in the schema. Exclusion constraints, triggers, `NOT VALID` constraints and data backfills go in a custom migration from `drizzle-kit generate --custom`.
+
+On SQLite, drizzle-kit rebuilds a table as `PRAGMA foreign_keys=OFF`, a copy into `__new_x`, `DROP TABLE x`, a rename, and `PRAGMA foreign_keys=ON`. Inside the migrator's transaction both pragmas do nothing, so dropping a referenced parent cascades into its children. Turn `foreign_keys` off on the runner's connection before `migrate()`, and run `PRAGMA foreign_key_check` after it.
+
+- **Find:** `drizzle-kit push` in deploy scripts and CI; pending SQLite migrations that rebuild a table other tables reference; `COMMIT;` inside a migration file.
+
+## 5. Decoding and query shape (#7, #11, #36)
+
+Drizzle parses a zoneless `timestamp` as UTC, while `postgres.js` on its own parses it in the process's time zone, so a raw `db.execute` and a Drizzle query can read the same column differently. On SQLite, `integer({ mode: "timestamp" })` stores whole seconds, so ordering and keyset cursors on it need an `id` tiebreaker, or `mode: "timestamp_ms"`.
+
+- **Find:** queries inside `for` loops or `Promise.all(rows.map(...))`, `insert` per row where one `.values(batch)` would do, and list queries with no `.limit(`.
+- **Clear:** Two or three constant queries in a row, and the relational `db.query.*.findMany({ with: ... })`, which builds one statement with a lateral subquery per relation.

@@ -1,21 +1,21 @@
 # `@libsql/client` stack pack
 
-*Verified: 2026-12-12 (`@libsql/client` 0.18 / Turso / libSQL)*
+*Verified: 2026-12-12 (`@libsql/client` 0.18, Turso and libSQL)*
 
 Load this pack only when the repository uses `@libsql/client`.
 
-## 1. Transactions and batches
+## 1. Transactions and batches (#23, #24, #27)
 
-- **`batch()` defaults to `"deferred"`:** pass `"write"` for a batch that writes, so it takes the write lock up front.
-- **Interactive transactions work over HTTP too** (`client.transaction("write")` on a `libsql://` or `https://` URL), but each holds a server-side stream across round trips and fails on idle timeout or a serverless interruption. Prefer one `batch([...], "write")` when no JS branching sits between statements, and keep external I/O out of transactions.
-- **`INSERT OR REPLACE` defeats unique indexes:** on a conflict it deletes the other row and inserts, so a retry that waits for a unique violation never sees one, and cascading children are deleted ([../dialect/sqlite.md](../dialect/sqlite.md)).
+`batch()` runs in `"deferred"` mode by default; pass `"write"` for a batch that writes, so it takes the write lock up front. Interactive transactions work over HTTP too, with `client.transaction("write")` on a `libsql://` or `https://` URL, but each one holds a stream open on the server across round trips and fails when it sits idle too long or a serverless function is interrupted. Prefer one `batch([...], "write")` when no JavaScript decision sits between the statements, and keep external calls out of transactions.
 
-## 2. The local client is a pool
+`INSERT OR REPLACE` deletes the conflicting row and inserts a new one, so a retry that waits for a unique violation never sees one, and the old row's cascading children are deleted ([dialect/sqlite.md](../dialect/sqlite.md)).
 
-- In 0.18 a local-file client opens up to `concurrency` connections (default 20); `:memory:` and embedded replicas get one, where a call during an open transaction fails with `TRANSACTION_ACTIVE`.
-- **Per-connection settings:** a `PRAGMA` sent with `execute()` reaches one pooled connection. Pass settings through the client config (`timeout`) or apply them on every connection.
+## 2. The local client is a pool (#31)
 
-## 3. 64-bit integers and foreign keys
+In 0.18, a client on a local file opens up to `concurrency` connections, 20 by default. `:memory:` and embedded replicas get one connection, and a call made while a transaction is open on it fails with `TRANSACTION_ACTIVE`. A `PRAGMA` sent with `execute()` reaches one pooled connection, so pass settings through the client's configuration, such as `timeout`, or apply them on every connection. Check that foreign keys are enforced on the database the application actually connects to by running `PRAGMA foreign_keys` there, since a local file and a remote server are configured separately.
 
-- **`intMode: "number"` (the default) throws `RangeError`** on reading an integer past `±(2^53 - 1)`, locally and remotely. Set `intMode: "bigint"` or `"string"` where such values are stored.
-- **Foreign keys:** check that remote libSQL/Turso databases enforce foreign keys as expected.
+## 3. 64-bit integers (#7)
+
+With `intMode: "number"`, the default, reading an integer past `±(2^53 - 1)` throws a `RangeError`, locally and remotely. Set `intMode: "bigint"` or `"string"` wherever such values are stored.
+
+- **Find:** `batch(` with no mode on writes, `execute("PRAGMA`, and `intMode` in the client options.

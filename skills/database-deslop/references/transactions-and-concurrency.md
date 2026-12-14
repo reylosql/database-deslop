@@ -2,8 +2,6 @@
 
 Most concurrency bugs in a web backend come from two requests doing the right thing at the same moment. This guide covers how to keep a unit of work inside one transaction, how to make a write check its own precondition, and how retries, queues and side effects go wrong when they don't (Rules 23–31). The examples are Postgres; MySQL's gap locks and SQLite's `BEGIN IMMEDIATE` are in [dialect/mysql.md](dialect/mysql.md) and [dialect/sqlite.md](dialect/sqlite.md).
 
-A race is `(confirmed)` when nothing in the code or schema prevents the interleaving. State what it needs, such as two concurrent requests, two overlapping cron runs or a redelivered webhook, and tag it `· rare` when it also needs a fault, such as a lost `COMMIT` acknowledgement.
-
 ## Contents
 
 1. [Transaction scope (#23)](#1-transaction-scope-23)
@@ -136,6 +134,7 @@ Or keep a counter row and put the cap in its `UPDATE`: `update quotas set used =
 A lock in Redis or another cache, such as Redlock or `SET NX PX`, doesn't protect a database write on its own. If the lock expires while its holder is still working, the holder keeps writing, unaware ([Kleppmann, "How to do distributed locking"](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html)). Back whatever it serializes with a constraint or a unique idempotency key, or check a fencing token in the write.
 
 - **Find:** `count(` or `.length` compared with a limit, followed by an insert, with no lock; an insert followed by a `count` in one MySQL transaction.
+- **Clear:** A rule an exclusion constraint or unique index already enforces, and a cap held by a counter row's `UPDATE ... WHERE used < cap`.
 
 ## 5. Find-or-create and upserts (#27)
 
@@ -188,9 +187,8 @@ await db.transaction(async (tx) => {
 
 When a transaction locks several rows, lock them in a fixed key order (`ORDER BY id FOR UPDATE`). A transfer from account 1 to account 2 that locks 1 and then 2, running beside a transfer from 2 to 1 that locks 2 and then 1, deadlocks, and Postgres aborts one of them with `40P01` ([PostgreSQL manual, §13.3.4](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-DEADLOCKS)). Lock managers in the application, such as Redis locks and advisory-lock helpers, need the same discipline: take a set of keys in sorted order or all at once, never in parallel, and release every key taken on every failure path.
 
-An advisory-lock helper that holds its lock on one pooled connection while the locked work runs on another needs one connection for each waiter, plus two for the holder. With a pool of 10, nine requests waiting on one hot key leave the holder no connection to do its work, and every request stalls until a timeout fires.
-
 - **Find:** retry wrappers around transactions, and which errors they retry; idempotency helpers that store their result after the effect has committed.
+- **Clear:** Retrying a read-only query, or a single statement that is idempotent by construction, such as an upsert to a fixed value.
 
 ## 7. Queue claims and leases (#29)
 
@@ -230,7 +228,7 @@ where id = $1
 
 Zero rows updated means the lease was lost. Don't write anything more, and treat the job's effects as handed to the new worker; handlers have to be idempotent, because a reclaimed job runs at least twice. A completion that only deletes the row or marks it done can skip the fence when any worker finishing means the work ran, as with at-least-once jobs and idempotent handlers. Deleting a job or marking it done before its work succeeds loses it when the work fails; mark it afterwards, or move it to a retry state.
 
-A foreign-key action can move a job between states. In one audited app, an import item stayed `processing` until crawling finished, and its `result_bookmark_id` column was `ON DELETE SET NULL`. A user who deleted the imported bookmark in the meantime nulled that column. The reset for stale leases read `processing` with no result as a crashed worker and requeued the item, and the bookmark the user had deleted came back. Check the `ON DELETE` action of every column a claim, lease or reset reads.
+A foreign-key action can move a job between states. Take an importer whose items stay `processing` until crawling finishes, with a `result_bookmark_id` column that is `ON DELETE SET NULL`. A user who deletes the imported bookmark in the meantime nulls that column. The reset for stale leases reads `processing` with no result as a crashed worker and requeues the item, and the bookmark the user deleted comes back. Check the `ON DELETE` action of every column a claim, lease or reset reads.
 
 Offline-first and CRDT clients meet the same fence from the other side. When the server rejects a client's generation or lease, say what happens to the client's unsynced edits: a client that discards them loses user data.
 
@@ -245,6 +243,7 @@ Queues outside SQL need the same claim. A Redis stream needs a consumer group wi
   - an `ON DELETE SET NULL` or `CASCADE` onto a column a claim, lease or reset reads
   - a lock table whose expiry column no acquire path compares with `now()`
   - a generation or epoch bumped by a background job while a client may be offline
+- **Clear:** A claim made in one statement with a lease and a fenced completion, and a queue library whose claim and completion code has been read at the version the lockfile pins.
 
 ## 8. Side effects (#30)
 
@@ -279,4 +278,7 @@ Behind PgBouncer in transaction mode, named prepared statements collide across s
 
 Set the timeouts explicitly: a connection-acquire timeout (`connectionTimeoutMillis`), `statement_timeout`, `lock_timeout` and `idle_in_transaction_session_timeout` on Postgres, and `max_execution_time` on MySQL. Setting them per transaction with `SET LOCAL` or `set_config(..., true)` counts, and works behind a pooler. Stream large exports with a cursor (`pg-cursor`, `pg-query-stream`, `mysql2`'s `.stream()`) rather than buffering every row in memory.
 
+An advisory-lock helper that holds its lock on one pooled connection while the locked work runs on another needs one connection for each waiter, plus two for the holder. With a pool of 10, nine requests waiting on one hot key leave the holder no connection to do its work, and every request stalls until a timeout fires.
+
 - **Find:** the places a `Pool`, `PrismaClient` or `postgres(` client is constructed; `pool.connect()` with no `finally`; `rejectUnauthorized: false`.
+- **Clear:** A client created per request inside a Cloudflare Worker's `fetch`, and a second pool kept on purpose for a read replica or another role.

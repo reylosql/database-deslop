@@ -1,28 +1,32 @@
 # `pg` stack pack
 
-*Verified: 2026-12-09 (`pg` 8.x)*
+*Verified: 2026-12-14 (`pg` 8.23)*
 
 Load this pack only when the repository uses `pg` or `@neondatabase/serverless`.
 
-## 1. Runtime type traps
+## 1. Decoding (#7)
 
-These apply to raw `pg` results. A layer that passes its own parsers decodes the types it maps on its own terms and leaves the rest to `pg`'s global parsers. Reylo maps every type, per query, so a global `setTypeParser` reaches only raw `pool.query` calls. Prisma's adapter maps dates, times, `numeric`, money, JSON and `bytea`, per query, so a global `setTypeParser(20, Number)` still rounds its `BigInt` fields. Sequelize maps its own per connection ([../orm/sequelize.md](../orm/sequelize.md)). Check which types the layer maps before applying the traps below.
+This section is about raw `pg` results. A layer that passes its own parsers with each query decodes the types it maps on its own terms and leaves the rest to `pg`'s global parsers; the ORM's pack says which types those are.
 
-- **`int8` (`BIGINT`), `numeric`, and `count(*)` return strings:** `pg` returns OID 20 (`int8`) and OID 1700 (`numeric`) as JS strings (`"42"`). Hand-written type annotations like `res.rows as { count: number }[]` compile cleanly while `row.count + 1` evaluates to `"421"`.
-  - **Do not confuse with >2^53 truncation:** `Number(row.count)` is fine for bounded counts; use `BigInt(row.id)` or keep strings for 64-bit IDs/snowflakes and integer cents or decimal strings for money.
-- **`numeric[]` (OID 1231) parses with `parseFloat`**, unlike scalar `numeric`: arrays of money lose precision.
-- **`DATE` (OID 1082) parses into local midnight:** `pg` converts Postgres `DATE '2026-03-01'` into `new Date(2026, 2, 1)` in the Node process's local timezone. In any east-of-UTC timezone (e.g., `Asia/Tokyo`), `.toISOString()` shifts it back to `'2026-02-28T15:00:00.000Z'`.
-  - **Fix:** Set `pg.types.setTypeParser(1082, (v) => v)` to return `'YYYY-MM-DD'` strings, or select `col::text`.
-- **`timestamptz` (OID 1184) truncates microseconds in JS `Date`:** JS `Date` has millisecond precision. `'2026-03-01T00:00:00.000499+00'` decodes to `'2026-03-01T00:00:00.000Z'`. Feeding that `Date` back into a descending keyset cursor `(created_at, id) < ($1, $2)` can **skip rows** sharing the same millisecond even with an `id` tiebreaker.
-  - **Fix:** Return cursor timestamps as text (`created_at::text` or `to_char`) or epoch microseconds as string/bigint, and pass the raw string back as the cursor parameter.
+`pg` returns `int8` (OID 20) and `numeric` (OID 1700) as strings, `count(*)` included. A hand-written annotation such as `res.rows as { count: number }[]` compiles, and `row.count + 1` is then `"421"`. `Number(row.count)` is fine for a bounded count; keep 64-bit ids as `BigInt(row.id)` or strings, and money as integer cents or decimal strings. `numeric[]` (OID 1231) is parsed with `parseFloat`, unlike a scalar `numeric`, so an array of amounts loses precision.
 
-## 2. Pool, transaction, and TLS hygiene
+`DATE` (OID 1082) is parsed into local midnight: `DATE '2026-03-01'` becomes `new Date(2026, 2, 1)` in the process's time zone, and east of UTC, such as in `Asia/Tokyo`, `.toISOString()` gives `'2026-02-28T15:00:00.000Z'`. Return dates as `'YYYY-MM-DD'` strings with `pg.types.setTypeParser(1082, (v) => v)`, or select `col::text`.
 
-The items below apply to code that builds a `pg.Pool`. Knex (and MikroORM, Objection, Bookshelf on it) pools raw clients itself, and Sequelize uses `sequelize-pool` and attaches the client `error` listener; map these items to their `pool` and acquire-timeout settings.
+A JavaScript `Date` keeps milliseconds, so a `timestamptz` (OID 1184) of `'2026-03-01T00:00:00.000499+00'` comes back as `'2026-03-01T00:00:00.000Z'`. Passed back as a descending keyset cursor, `(created_at, id) < ($1, $2)`, it skips rows that share the millisecond, even with the `id` tiebreaker. Return cursor timestamps as text (`created_at::text`) and pass that string back.
 
-- **Leaked checked-out clients:** Every `const client = await pool.connect()` must call `client.release()` inside `finally`. On `ROLLBACK` failure or broken connection, pass `client.release(err)` so the pool discards the damaged socket.
-- **Transaction on `pool.query`:** Calling `await pool.query("BEGIN"); await pool.query("INSERT ..."); await pool.query("COMMIT");` checks out a **different** connection per call — queries do not run in a transaction and leave stray idle transactions on the pool. Always check out one `client = await pool.connect()`.
-- **Unhandled pool errors:** Attach `pool.on("error", ...)` so an idle backend disconnect does not crash the Node process with an unhandled `'error'` event.
-- **Timeouts & TLS:** Set `connectionTimeoutMillis` (the default waits forever for a free client), `statement_timeout`, and `idle_in_transaction_session_timeout`. `query_timeout` is not a substitute: it is a client-side timer that rejects the promise without cancelling the backend, so the statement keeps running and holding its locks. Set both, with `query_timeout` slightly longer. Flag `ssl: { rejectUnauthorized: false }` in non-local configs (`tls-disabled`), unless it sits behind an explicit, off-by-default operator flag for self-signed certificates.
-- **JS timers don't bound database waits:** a `Promise.race([timeout, client.query("select pg_advisory_xact_lock($1)")])` leaves the statement waiting and the connection pinned, and a `ROLLBACK` on that connection queues behind it. Bound the wait in SQL with `SET LOCAL lock_timeout`.
-- **Nested checkouts:** a helper that calls `pool.connect()` while its caller already holds a client needs two connections; with a small `max` and no `connectionTimeoutMillis`, concurrent requests deadlock the pool. Pass the caller's client down.
+- **Find:** `res.rows as {`, `setTypeParser(`, and `new Date(` on a value that becomes a cursor.
+
+## 2. Pools, transactions and TLS (#23, #31)
+
+This section applies to code that builds a `pg.Pool`. Knex, and the ORMs built on it, pool connections themselves, and Sequelize attaches its own `'error'` listener; map these points to their pool and acquire-timeout settings.
+
+`pool.query("BEGIN")`, then `pool.query("INSERT ...")`, then `pool.query("COMMIT")` checks out a different connection for each call, so nothing runs in the transaction, and the `BEGIN` leaves an idle transaction on the pool. Check out one client with `pool.connect()`, run the transaction on it, and release it in `finally`; after a failed `ROLLBACK` or a broken connection, `client.release(err)` makes the pool discard it. A helper that calls `pool.connect()` while its caller already holds a client needs two connections, and with a small `max` and no `connectionTimeoutMillis`, concurrent requests deadlock the pool; pass the caller's client down.
+
+Attach `pool.on("error", ...)`, or an idle connection the server drops crashes Node with an unhandled `'error'` event.
+
+Set `connectionTimeoutMillis`, whose default waits forever for a free client, along with `statement_timeout` and `idle_in_transaction_session_timeout`. `query_timeout` doesn't replace them: it's a timer in the client that rejects the promise without cancelling the query, which keeps running and holding its locks. Set both, with `query_timeout` a little longer. A JavaScript timer doesn't bound a database wait either. `Promise.race([timeout, client.query("select pg_advisory_xact_lock($1)")])` leaves the statement waiting and the connection pinned, and a `ROLLBACK` on that connection queues behind it; bound the wait in SQL with `SET LOCAL lock_timeout`.
+
+`ssl: { rejectUnauthorized: false }` turns off certificate validation.
+
+- **Find:** `pool.query("BEGIN")`, `pool.connect()` with no `finally`, pools with no `on("error"`, and `rejectUnauthorized: false` outside local configuration.
+- **Clear:** `rejectUnauthorized: false` behind an explicit operator setting for self-signed certificates that is off by default.

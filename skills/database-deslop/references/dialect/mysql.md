@@ -1,15 +1,16 @@
 # MySQL dialect pack
 
-*Verified: 2026-12-09 (MySQL 8.0.16+ / 8.4)*
+*Verified: 2026-12-14 (MySQL 8.0.16 and later, and 8.4)*
 
 Load this pack when the repository runs on MySQL. It holds the MySQL forms of rules whose core examples are Postgres.
 
 ## 1. Modeling (#3, #4, #6, #10, #11)
 
-- **Collation uniqueness (#3):** the default `utf8mb4_0900_ai_ci` is case- and accent-insensitive, so `UNIQUE (token)` treats `'AbC123'` and `'abc123'` as one value. Declare `COLLATE utf8mb4_0900_as_cs` or `utf8mb4_bin` on case-sensitive tokens and slugs.
-- **Partial uniqueness (#6, #10):** MySQL has no partial indexes. Project the active key through a generated column that is `NULL` when inactive, since `UNIQUE` allows many `NULL`s.
+The default collation, `utf8mb4_0900_ai_ci`, ignores case and accents, so `UNIQUE (token)` treats `'AbC123'` and `'abc123'` as one value. Declare `COLLATE utf8mb4_0900_as_cs` or `utf8mb4_bin` on case-sensitive tokens and slugs.
 
-On MySQL 8+, use a stored generated column that evaluates to `NULL` when inactive (since MySQL allows multiple `NULL`s in a `UNIQUE` index):
+### Partial uniqueness
+
+MySQL has no partial indexes. A stored generated column that is `NULL` for inactive rows does the same job, because a `UNIQUE` index allows any number of `NULL`s:
 
 ```sql
 -- MySQL 8+
@@ -22,11 +23,11 @@ create table payment_methods (
 );
 ```
 
-The same pattern gives active-only uniqueness on soft-deleted tables: `active_email VARCHAR(255) GENERATED ALWAYS AS (CASE WHEN archived_at IS NULL THEN email END) STORED, UNIQUE (active_email)`.
+The same pattern gives active-only uniqueness on a table with soft deletes: `active_email VARCHAR(255) GENERATED ALWAYS AS (CASE WHEN archived_at IS NULL THEN email END) STORED, UNIQUE (active_email)`.
 
-- **JSON Schema variants (#4):**
+### JSON Schema variants
 
-MySQL `[MySQL 8.0.17+]` uses Draft 4 (`"enum": ["email"]` instead of `"const"`):
+`JSON_SCHEMA_VALID` `[MySQL 8.0.17+]` implements JSON Schema Draft 4, so a variant's tag is `"enum": ["email"]` rather than `"const"`:
 
 ```sql
 create table notifications (
@@ -59,9 +60,9 @@ create table notifications (
 );
 ```
 
-- **Exclusive-arc FKs (#4):**
+### Exclusive-arc foreign keys
 
-On MySQL `[MySQL 8.0.16+]`, columns referenced in a `CHECK` constraint **cannot** use referential actions that modify the column (`ON DELETE SET NULL`, `ON DELETE SET DEFAULT`, `ON UPDATE CASCADE`, `ON UPDATE SET NULL`, `ON UPDATE SET DEFAULT` — error `3823`; `ON DELETE CASCADE` and `ON DELETE RESTRICT` are allowed). When you need `SET NULL` semantics or many parent tables share the association, use `ON DELETE RESTRICT` and update/delete explicitly in a transaction, or invert into a shared parent (`comment_threads`):
+A column that a `CHECK` constraint reads can't take a referential action that changes it: `ON DELETE SET NULL`, `ON DELETE SET DEFAULT`, `ON UPDATE CASCADE`, `ON UPDATE SET NULL` and `ON UPDATE SET DEFAULT` all fail with error `3823`, while `ON DELETE CASCADE` and `ON DELETE RESTRICT` are allowed. Where `SET NULL` is needed, or many parent tables share the association, use `ON DELETE RESTRICT` and update or delete explicitly in a transaction, or invert the design into a shared parent such as `comment_threads`:
 
 ```sql
 -- MySQL 8.0.16+: exclusive-arc FKs without cascading referential actions on CHECK columns
@@ -76,31 +77,37 @@ create table comments (
 );
 ```
 
-- **Types (#11):** store instants as UTC `DATETIME(6)` with `DEFAULT (UTC_TIMESTAMP(6))`; `TIMESTAMP` caps at 2038. Keep `VARCHAR(n)`. Declare `updated_at datetime(6) not null default current_timestamp(6) on update current_timestamp(6)` natively instead of a trigger.
-- **Triggers do not fire on `ON DELETE CASCADE`.** Archive cascaded children explicitly in a transaction.
-- **Legacy overrides:** explicit `sql_mode=''`, `utf8mb3` columns, and MyISAM tables lose 4-byte UTF-8, coerce invalid dates to `'0000-00-00'`, and ignore FKs and transactions. MySQL 8 defaults are strict, `utf8mb4`, and InnoDB, so audit driver options and `information_schema` for overrides.
+### Types and triggers
+
+Store instants as UTC `DATETIME(6)` with `DEFAULT (UTC_TIMESTAMP(6))`; `TIMESTAMP` ends in 2038. `updated_at datetime(6) not null default current_timestamp(6) on update current_timestamp(6)` needs no trigger, unless an ORM writes `updated_at` back on save: MySQL keeps a value the statement sets, so a stale one moves the column backwards ([modeling-and-primitives.md](../modeling-and-primitives.md#8-database-primitives-10)).
+
+Triggers don't fire for rows that `ON DELETE CASCADE` deletes, so archive cascaded children explicitly in a transaction.
+
+An explicit `sql_mode=''`, a `utf8mb3` column or a MyISAM table loses 4-byte UTF-8, turns invalid dates into `'0000-00-00'`, or ignores foreign keys and transactions. MySQL 8's defaults are strict, `utf8mb4` and InnoDB, so look for overrides in the driver options and in `information_schema`.
 
 ## 2. Migrations (#13, #14)
 
-- **Online DDL spectrum (`INSTANT` vs. `INPLACE` vs. `COPY`).** Trailing `ADD COLUMN` supports `ALGORITHM=INSTANT` from MySQL 8.0.12+; any-position `ADD COLUMN` and `DROP COLUMN` support `INSTANT` from MySQL 8.0.29+. Adding a `FOREIGN KEY` to an existing table, changing incompatible column types/collations, or removing an `ENUM` member still requires copying or blocking writes.
-- **Pin `ALGORITHM` on the production statement** (`ALTER TABLE orders ADD INDEX ..., ALGORITHM=INPLACE`) so MySQL fails loudly instead of silently falling back to a table-locking `COPY`. Add `LOCK=NONE` only when no supported server is Galera-based: Percona XtraDB Cluster and MariaDB Galera reject `LOCK=NONE` on every in-place `ALTER` (TryGhost/Ghost#33689). Without a `LOCK` clause MySQL takes the weakest lock the algorithm allows. Never disable `foreign_key_checks` merely to force `INPLACE`.
-- **`ALGORITHM=COPY` rebuilds the table and blocks writes throughout.** Check migration helpers for a `COPY` default; a nullable or defaulted `ADD COLUMN` can be `INSTANT` on 8.0.29+.
-- **One ORM column definition can compile to several `ALTER`s** (a column plus its unique index or FK in Knex), each committed separately. A rerun guard that checks only for the column skips the index after a failure between them; put the clauses in one `ALTER`.
-- **Implicit DDL commits.** MySQL commits the active transaction implicitly before and after every DDL statement. A multi-statement migration file that fails on statement 2 leaves statement 1 permanently applied — keep risky DDL statements isolated in separate migrations.
-- **MariaDB syntax hallucinations.** `INSERT ... RETURNING`, `CREATE INDEX IF NOT EXISTS`, and `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` are syntax errors (`1064`) on MySQL 8.0 / 8.4.
+MySQL's online DDL comes in three algorithms. `ADD COLUMN` at the end of the table can be `ALGORITHM=INSTANT` from 8.0.12, and `ADD COLUMN` anywhere and `DROP COLUMN` from 8.0.29. Adding a foreign key to an existing table, changing a column's type or collation incompatibly, and removing an `ENUM` member still copy the table or block writes; `ALGORITHM=COPY` rebuilds the table and blocks writes throughout.
+
+Pin the algorithm on the production statement, as in `ALTER TABLE orders ADD INDEX ..., ALGORITHM=INPLACE`, so MySQL fails instead of quietly falling back to `COPY`. Add `LOCK=NONE` only when no supported server is Galera-based: Percona XtraDB Cluster and MariaDB Galera refuse `LOCK=NONE` on every in-place `ALTER` (TryGhost/Ghost#33689), and without a `LOCK` clause MySQL takes the weakest lock the algorithm allows anyway. Never turn off `foreign_key_checks` just to get `INPLACE`. Check migration helpers for a `COPY` default.
+
+MySQL commits the open transaction before and after every DDL statement, so a migration file that fails on its second statement leaves the first applied for good; keep risky DDL in migrations of its own. One ORM column definition can compile to several `ALTER`s, such as a column and then its unique index or foreign key in Knex, each committed separately. A rerun guard that checks only for the column then skips the index after a failure between them; put the clauses in one `ALTER`.
+
+`INSERT ... RETURNING`, `CREATE INDEX IF NOT EXISTS` and `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` are MariaDB syntax, and fail with `1064` on MySQL 8.0 and 8.4.
 
 ## 3. Concurrency (#24, #26)
 
-MySQL InnoDB defaults to `REPEATABLE READ`. An unindexed `UPDATE` or `DELETE` scans and locks every examined row plus index gaps, and `SELECT ... FOR UPDATE` on missing rows or `INSERT ... ON DUPLICATE KEY UPDATE` take gap locks that frequently deadlock. Index write predicates, retry `1213` around the whole transaction, and inspect lock waits under concurrency.
+InnoDB defaults to `REPEATABLE READ`. An `UPDATE` or `DELETE` whose predicate has no index scans and locks every row it examines, along with the gaps between index entries, and `SELECT ... FOR UPDATE` on rows that don't exist and `INSERT ... ON DUPLICATE KEY UPDATE` take gap locks that often deadlock. Index write predicates, retry `1213` around the whole transaction, and look at lock waits under concurrent load.
 
-A deadlock (`1213`) rolls back the **whole** transaction, while a lock-wait timeout (`1205`) rolls back only the statement unless `innodb_rollback_on_timeout` is on. Code that catches a deadlock inside a transaction and continues runs every later statement in autocommit, outside its locks, and its `COMMIT` commits nothing; rethrow database errors from `try/catch` blocks inside transactions.
+A deadlock (`1213`) rolls back the whole transaction, while a lock-wait timeout (`1205`) rolls back only the statement, unless `innodb_rollback_on_timeout` is on. Code that catches a deadlock inside a transaction and carries on runs every later statement in autocommit, outside its locks, and its `COMMIT` commits nothing; rethrow database errors caught inside a transaction.
 
-Under `REPEATABLE READ`, a plain `SELECT COUNT(*)` after your own insert does not see a concurrent uncommitted insert, so insert-then-count does not enforce a cap. Lock the parent row first (`SELECT ... FROM workspaces WHERE id = ? FOR UPDATE`). Append to a JSON array column in SQL (`JSON_ARRAY_APPEND(COALESCE(col, JSON_ARRAY()), '$', CAST(? AS JSON))`) rather than reading and rewriting it in JS. `GET_LOCK()` is a session lock: release it in `finally`, and never rely on it behind a pooler that reassigns sessions.
+Under `REPEATABLE READ`, a `SELECT COUNT(*)` after your own insert doesn't see another transaction's uncommitted insert, so inserting and then counting doesn't hold a cap. Lock the parent row first (`SELECT ... FROM workspaces WHERE id = ? FOR UPDATE`). Append to a JSON array column in SQL, with `JSON_ARRAY_APPEND(COALESCE(col, JSON_ARRAY()), '$', CAST(? AS JSON))`, rather than reading it, changing it in JavaScript and writing it back. `GET_LOCK()` is a session lock: release it in `finally`, and never rely on it behind a pooler that hands sessions around.
 
 ## 4. Queries (#32, #34)
 
-- **Null-safe inequality:** `NOT (status <=> 'archived')`.
-- **Keyset pagination:** the row-value form `(created_at, id) < (?, ?)` degrades to a full ordered index walk (`type: index`). Write the expanded `OR` so InnoDB performs a `type: range` scan:
+The null-safe inequality is `NOT (status <=> 'archived')`. MySQL has no `FILTER`, so count with `COALESCE(SUM(cond), 0)`, and `JSON_ARRAYAGG(...)` doesn't guarantee its order. `max_execution_time` caps `SELECT`s.
+
+For keyset pagination, the row-value form `(created_at, id) < (?, ?)` walks the whole ordered index (`type: index`). Write out the `OR`, so InnoDB does a range scan (`type: range`):
 
 ```sql
 -- MySQL 8+: index range scan backed by (created_at desc, id desc)
@@ -112,12 +119,9 @@ order by created_at desc, id desc
 limit 20;
 ```
 
-- **Aggregates:** `JSON_ARRAYAGG(...)` does not guarantee order, and MySQL lacks `FILTER`; use `COALESCE(SUM(cond), 0)`.
-- **Timeouts:** `max_execution_time` caps `SELECT`s.
+## 5. Diagnostics
 
-## 5. Diagnostics (read-only)
-
-On MySQL, inspect actual table engines and column charsets (not only database defaults) alongside the active session mode:
+These read-only queries show the table engines and column character sets actually in use, which can differ from the database's defaults, and the session's mode:
 
 ```sql
 explain <select_query>;

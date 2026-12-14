@@ -1,25 +1,22 @@
 # `mysql2` stack pack
 
-*Verified: 2026-12-12 (`mysql2` 3.26 / `mysql2/promise`)*
+*Verified: 2026-12-14 (`mysql2` 3.26 and `mysql2/promise`)*
 
 Load this pack only when the repository uses `mysql2`.
 
-## 1. Silent `BIGINT` truncation by default
+## 1. Decoding (#7, #11)
 
-Unlike `pg`, `mysql2` converts `BIGINT` columns into JS `Number` by default. Any 64-bit ID, snowflake, or counter above `Number.MAX_SAFE_INTEGER` (`9007199254740991`) silently rounds on read (`9007199254740993` becomes `9007199254740992`), causing cross-record lookups and corrupted updates.
+Unlike `pg`, `mysql2` returns `BIGINT` as a JavaScript `number` by default, so a 64-bit id, snowflake or counter past `Number.MAX_SAFE_INTEGER` rounds when it's read: `9007199254740993` becomes `9007199254740992`, and a lookup or update by that id reaches another row. Set `supportBigNumbers: true` and `bigNumberStrings: true` when the schema has `BIGINT` keys, external ids or large counters. Don't set `decimalNumbers: true` for money; keep `DECIMAL` as strings, or store integer minor units.
 
-- **Check:** Inspect `createPool(...)` / `createConnection(...)` options when the schema has `BIGINT` primary keys, external IDs, or large counters.
-- **Fix:** Configure `supportBigNumbers: true, bigNumberStrings: true` (and do **not** enable `decimalNumbers: true` for money columns — keep `DECIMAL` as strings or store integer minor units).
-- **Aggregates are `DECIMAL`:** without `decimalNumbers`, `SUM()` and `AVG()` of integer columns come back as strings, so `total + 1` concatenates. Cast in SQL (`CAST(SUM(x) AS SIGNED)`) or parse explicitly.
+`SUM()` and `AVG()` return `DECIMAL`, even over integer columns, so without `decimalNumbers` they come back as strings and `total + 1` concatenates. Cast in SQL (`CAST(SUM(x) AS SIGNED)`), or parse explicitly.
 
-## 2. `multipleStatements: true`
+Without `timezone: "Z"`, `mysql2` reads and writes `DATETIME` values in the process's time zone, so two hosts in different zones shift the same row's dates. Set `timezone: "Z"` and store UTC.
 
-- **Flag:** `multipleStatements: true` in any runtime app pool or connection config. It turns a single injection bug into arbitrary stacked DDL/DML (`; DROP TABLE ...`). Reserve it strictly for offline migration scripts, if at all.
+- **Find:** `createPool(` and `createConnection(` options in a schema with `BIGINT` columns, and `decimalNumbers: true`.
 
-## 3. Transactions on `pool` vs checked-out connection (`tx-escape`)
+## 2. Transactions (#23)
 
-- Running `await pool.query("START TRANSACTION")` followed by `await pool.query("INSERT ...")` sends each statement to a different pooled connection — writes are not atomic.
-- **Required pattern:**
+`pool.query("START TRANSACTION")` followed by `pool.query("INSERT ...")` sends each statement to a different pooled connection, so the writes aren't atomic. Check out one connection and run the whole transaction on it:
 
 ```ts
 const conn = await pool.getConnection();
@@ -36,9 +33,12 @@ try {
 }
 ```
 
-## 4. `execute()` vs `query()`, timezones, and TLS
+## 3. Raw SQL and connection options (#20, #31, #36)
 
-- **Parameterization:** Both `execute(sql, params)` (binary prepared statements) and `query(sql, params)` (text protocol) safely bind `?` values. Flag string concatenation or un-allowlisted `??` identifiers (`raw-sql-injection`).
-- **Prepared statement cache:** Knex and most ORMs call `query()`, so this applies only to direct `execute()` calls. `execute()` caches prepared statements per connection; bound dynamic `IN (?, ?, ...)` shapes or use `maxPreparedStatements` / `query()` for variable-length `IN` lists (or `JSON_TABLE` as in [../orm-and-round-trips.md](../orm-and-round-trips.md#membership-in-a-list-and-bulk-inserts)).
-- **Timezone alignment:** Without `timezone: "Z"`, `mysql2` interprets `DATETIME` strings using the Node process's local timezone, shifting dates across hosts. Set `timezone: "Z"` and store UTC consistently.
-- **TLS:** Flag `ssl: { rejectUnauthorized: false }` for remote MySQL connections (`tls-disabled`).
+`execute(sql, params)`, over binary prepared statements, and `query(sql, params)`, over the text protocol, both bind `?` values safely. String concatenation, and a `??` identifier that doesn't come from a fixed list, aren't safe. `multipleStatements: true` turns one injection bug into any stack of statements an attacker likes (`; DROP TABLE ...`), so it has no place in an application's pool.
+
+`execute()` caches a prepared statement per connection for each distinct SQL text, so a dynamic `IN (?, ?, ...)` of varying length fills the cache. Bound the list's length, set `maxPreparedStatements`, or pass the list as one JSON parameter to `JSON_TABLE` ([orm-and-round-trips.md](../orm-and-round-trips.md#membership-in-a-list-and-bulk-inserts)). Knex and most ORMs call `query()`, so this matters only for direct `execute()` calls.
+
+`ssl: { rejectUnauthorized: false }` turns off certificate validation for a remote server.
+
+- **Find:** `multipleStatements: true`, `pool.query("START TRANSACTION")`, and `execute(` with an `IN` list built from an array.

@@ -13,7 +13,7 @@ This guide covers the two edges of a query: how the driver turns column values i
 
 ## 1. Decoding at the driver boundary (#7)
 
-Judge the layer that decodes. A bare driver applies its own defaults, and a layer that passes parsers with each query overrides them only for the types it covers. Prisma's `@prisma/adapter-pg` covers dates, times, `numeric`, money, JSON and `bytea`, and leaves every other type to `pg`'s global parsers, so a global `setTypeParser(20, Number)` still rounds Prisma's `BigInt` fields. Reylo passes a complete `types` with each query, which no global parser reaches.
+Each of these traps loses or misreads data without an error:
 
 | Trap | Where it happens | What goes wrong | Fix |
 | --- | --- | --- | --- |
@@ -24,7 +24,8 @@ Judge the layer that decodes. A bare driver applies its own defaults, and a laye
 | Microseconds cut by `Date` | Postgres `timestamptz` (six digits) read into a JavaScript `Date` (three) | A keyset cursor skips rows that share a millisecond | Pass the database's own timestamp string back as the cursor, or compare in SQL |
 | Zoneless `timestamp` read two ways | `postgres.js` parses OID 1114 in the process's time zone, while Drizzle parses it as UTC; SQL's `now()` under a session `TimeZone` that isn't UTC | One column holds two zones, or the same row reads differently in two clients | `timestamptz` for instants, or `TimeZone = 'UTC'` on every connection and one parser |
 | `timestamptz` inside `jsonb_build_object()` | Postgres's JSON builders | Written with the session's offset (`-08:00`) while plain columns use `Z` | Sort in SQL, or parse with an RFC 3339 parser |
-| `NULL` elements in arrays | A `TEXT[] NOT NULL` column typed `string[]` | `ARRAY['a', NULL]` satisfies `NOT NULL` | `CHECK (array_position(tags, NULL) IS NULL)` |
+
+Judge the layer that decodes. One that passes parsers with each query overrides the driver only for the types it maps, and each ORM's pack says which those are.
 
 - **Find:** `setTypeParser`, `mode: "number"`, `sql<number>` over a `count(`, `Number(row.` on an id or money column, `new Date(` on a cursor value, and `res.rows as {`.
 - **Clear:** A value wrapped in `Number(...)` or cast `::int` where it's read; a `number` column whose values can never pass `2^53`, such as byte sizes, version counters and row counts; and any trap the decoding layer overrides.
@@ -40,6 +41,7 @@ Don't use `BETWEEN` on timestamps. Its upper bound is inclusive, so consecutive 
 A column from the nullable side of a `LEFT JOIN` is nullable, and so is a scalar subquery, which returns `NULL` when it finds no row. `SUM`, `MIN`, `MAX` and `AVG` over no rows return `NULL`, unlike `COUNT`. An array result is never falsy, so `if (!rows)` never fires.
 
 - **Find:** `not in (select`, `!=` or `<>` on nullable columns, `between` on timestamps, and `if (!rows)`.
+- **Clear:** `NOT IN` over a literal list or a column declared `NOT NULL`, and `BETWEEN` on integers or whole dates.
 
 ## 3. Index-usable predicates and `LIKE` (#33)
 
@@ -75,6 +77,7 @@ where code like replace(replace(replace($1, '\', '\\'), '%', '\%'), '_', '\_') |
 A literal substring test, `strpos(col, $1) > 0` or `position`, is correct where a wildcard would be misread, as in ids that contain `_`. It can't use a `pg_trgm` or B-tree index, so it scans, which matters only on a large table. On Postgres 15 and later, `starts_with(code, $1)` is a literal prefix test that needs the same `C` collation or `text_pattern_ops` index as `LIKE`. Full-text search matches words and their stems, not substrings, so use it only when that is what the feature means, and `pg_trgm` otherwise.
 
 - **Find:** functions or arithmetic around a column in a `WHERE`; `like` or `ilike` with input concatenated in; `contains:` and `startsWith:` filters fed by user input.
+- **Clear:** A wrapped column backed by an expression index, and a literal substring test (`strpos`, `position`) on a table that stays small.
 
 ## 4. Bounded lists and keyset pagination (#34)
 
@@ -111,12 +114,12 @@ In a composite B-tree, put the equality columns first and the range or sort colu
 
 Check before recommending that an index be dropped. A narrower `UNIQUE` index isn't redundant just because a wider index shares its first column, so check its uniqueness, predicate, column order, collation, operator class and whether a constraint owns it. Then check its use in production, on the primary and every replica.
 
-- **Find:** an index the diff adds that no query filters, joins or sorts by, including an `index: true` a library declares that was copied into the schema; an index on an encrypted secret only adds write cost.
+- **Find:** foreign-key columns that no index leads with; an index the diff adds that no query filters, joins or sorts by, including an `index: true` a library declares that was copied into the schema; an index on an encrypted secret only adds write cost.
 - **Clear:** ORMs and SQL migrations sometimes add foreign-key indexes outside the schema language, such as Prisma's `// @@partial_index` comments and raw `CREATE INDEX` migrations. Check the migrations before reporting a foreign key as unindexed.
 
 ## 6. Live diagnostics
 
-Run live queries only when you're invited to, against a database you were given. The MySQL and SQLite diagnostics are in their packs.
+These queries are read-only. The MySQL and SQLite diagnostics are in their packs.
 
 ### Query plans
 

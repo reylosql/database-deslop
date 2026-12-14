@@ -152,7 +152,7 @@ When `project_id` is nullable, a plain `ON DELETE SET NULL` on `(tenant_id, proj
 
 ## 6. Postgres RLS (#22)
 
-Audit this section only where the schema turns RLS on. Setting the tenant per transaction with `SET LOCAL` keeps it from leaking across pooled connections, but it isn't authenticated identity: trusted server code has to set it in each transaction, connected as a role that is neither a superuser nor `BYPASSRLS`. Then check each of these:
+Audit this section only where the schema turns RLS on; the PostgreSQL manual's ["Row Security Policies"](https://www.postgresql.org/docs/current/ddl-rowsecurity.html) is the reference for how policies combine and when they apply. Setting the tenant per transaction with `SET LOCAL` keeps it from leaking across pooled connections, but it isn't authenticated identity: trusted server code has to set it in each transaction, connected as a role that is neither a superuser nor `BYPASSRLS`. Then check each of these:
 
 1. The table has `FORCE ROW LEVEL SECURITY` as well as `ENABLE`. A table's owner bypasses RLS unless `FORCE` is set, and most ORM setups connect as the owner.
 2. No policy lets a row leave its tenant. A `FOR ALL` or `FOR UPDATE` policy with only `USING` applies it to new rows too, so that shape is safe. A tenant can move a row to another tenant when a `WITH CHECK` is looser than its `USING`, or when an `INSERT` or `UPDATE` policy's `WITH CHECK` doesn't test the tenant. Permissive policies combine with `OR`, so any one that passes admits the row.
@@ -201,3 +201,5 @@ Cover every operation the client performs. `.upsert()` is `INSERT ... ON CONFLIC
 ## 7. Schema per tenant
 
 Giving each tenant its own schema moves tenancy from `WHERE` clauses to `search_path`, and brings failures of its own. Derive the schema's name from the tenant's immutable id, never from a slug or from the request (#18, #20), and never set `search_path` from request data. A shared schema beside the tenants' schemas, holding users, billing or metadata, still needs the row-level rules in this guide. A write that spans the shared schema and a tenant's schema is one unit of work (#23), even when the two go through different pools or data sources. DDL runs once per tenant: a migration that takes a lock per schema takes as many locks as there are tenants, and catalog queries over every schema grow with the tenant count.
+
+- **Find:** `search_path` or `SET SCHEMA` built from a request value, a schema name built from a slug, and writes that touch the shared schema and a tenant's schema through two clients.

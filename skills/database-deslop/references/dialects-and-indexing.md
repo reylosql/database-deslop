@@ -13,7 +13,7 @@ This guide covers the two edges of a query: how the driver turns column values i
 
 ## 1. Decoding at the driver boundary (#7)
 
-Judge the layer that decodes. A bare driver applies its own defaults, but an ORM adapter or typed SQL layer that passes its own parsers with each query replaces them: Prisma installs its own through `@prisma/adapter-pg`, and Reylo passes `types` with each query. In those stacks, a global `setTypeParser` reaches only raw `pool.query` calls.
+Judge the layer that decodes. A bare driver applies its own defaults, and a layer that passes parsers with each query overrides them only for the types it covers. Prisma's `@prisma/adapter-pg` covers dates, times, `numeric`, money, JSON and `bytea`, and leaves every other type to `pg`'s global parsers, so a global `setTypeParser(20, Number)` still rounds Prisma's `BigInt` fields. Reylo passes a complete `types` with each query, which no global parser reaches.
 
 | Trap | Where it happens | What goes wrong | Fix |
 | --- | --- | --- | --- |
@@ -56,8 +56,10 @@ select id from orders
 where created_at >= '2026-01-01T00:00:00Z'
   and created_at <  '2027-01-01T00:00:00Z';
 
+-- Keep the bound in the column's type: Postgres compares a bigint with the
+-- numeric 10000 / 1.1 by casting the column, which loses the index again
 select id from products
-where price_cents > 10000 / 1.1;
+where price_cents > floor(10000 / 1.1)::bigint;
 ```
 
 For a case-insensitive lookup, pair `CREATE INDEX users_email_lower_idx ON users (lower(email))` with `WHERE lower(email) = lower($1)`. When an `OR` across two indexed columns, such as `WHERE author_id = $1 OR reviewer_id = $1`, falls back to a sequential scan, try rewriting it as a `UNION ALL`, removing duplicates if one row can match both.
@@ -136,8 +138,9 @@ Look for `Seq Scan` on large tables, a `Rows Removed by Filter` far larger than 
 Dev and staging get little traffic, so their statistics report nearly every index as unused; never recommend dropping an index from them. On production, check that `pg_stat_statements` is installed and visible and how long ago the statistics were reset, and look at the primary and every read replica, allowing for batch and reporting jobs that run rarely, before acting.
 
 ```sql
--- Check stats reset age first
+-- When the statistics were last reset: pg_stat_statements keeps its own clock
 select datname, stats_reset from pg_stat_database where datname = current_database();
+select stats_reset from pg_stat_statements_info;
 
 -- Highest total time first; check request traces before calling one an N+1,
 -- since 1M single-row lookups over 1M requests is one lookup per request
@@ -152,7 +155,7 @@ order by total_exec_time desc
 limit 20;
 ```
 
-For unused-index candidates on production, exclude primary keys, unique indexes, and every constraint-backed index (including exclusion constraints):
+For unused-index candidates on production, exclude primary keys, unique indexes, and every constraint-backed index (including exclusion constraints). On Postgres 16 and later, `pg_stat_user_indexes.last_idx_scan` also says when each index was last used:
 
 ```sql
 select

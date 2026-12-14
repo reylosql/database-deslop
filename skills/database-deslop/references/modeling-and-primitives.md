@@ -30,7 +30,7 @@ alter table invoices
   add constraint invoices_status_check check (status in ('draft', 'sent', 'paid'));
 ```
 
-ORM query extensions and middleware, such as Prisma's `$extends`, Sequelize hooks and TypeORM subscribers, don't close the gap. They hold only on the client that installs them, and only for the operations they intercept, so a second `PrismaClient` in another app, `createMany`, nested writes and raw SQL all skip them. Move the invariant into a unique index, a `CHECK` or a foreign key. When the ORM's schema language can't express it, write it in a custom SQL migration ([migrations-and-ddl.md](migrations-and-ddl.md#1-custom-sql-migrations-12)).
+ORM query extensions and middleware, such as Prisma's `$extends`, Sequelize hooks and TypeORM subscribers, don't close the gap. They hold only on the client that installs them, and only for the operations they intercept, so a second `PrismaClient` in another app, `createMany` and nested writes skip them, and raw SQL reaches them, if at all, as text they can't check. Move the invariant into a unique index, a `CHECK` or a foreign key. When the ORM's schema language can't express it, write it in a custom SQL migration ([migrations-and-ddl.md](migrations-and-ddl.md#1-custom-sql-migrations-12)).
 
 A check over a value the schema doesn't constrain lets unexpected values through. Code like `if (project.kind !== "contract") return allowed` exempts every kind nobody planned for, so pair the `CHECK` with a branch whose unknown case is the restrictive one. For the same reason, a security flag on a new table defaults to the restrictive value (`verified DEFAULT false`, `is_admin DEFAULT false`); with a permissive default, any writer that forgets the column grants access.
 
@@ -68,7 +68,7 @@ create table order_items (
 );
 ```
 
-For a total across tables, use a view or aggregate in the query. On Postgres, keep `MATERIALIZED VIEW` for reads that have been measured to be slow; it needs a `UNIQUE INDEX` to refresh `CONCURRENTLY`.
+For a total across tables, use a view or aggregate in the query. On Postgres, keep `MATERIALIZED VIEW` for reads that have been measured to be slow; to refresh `CONCURRENTLY`, it needs a unique index on plain columns, with no expression and no `WHERE`.
 
 ### Redundant flags
 
@@ -371,15 +371,17 @@ end $$;
 create trigger users_set_updated_at
   before update on users
   for each row
+  -- comparing whole rows needs an equality operator for every column; on a table
+  -- with a json, xml or point column, compare to_jsonb(old) and to_jsonb(new)
   when (old.* is distinct from new.*)
   execute function set_updated_at();
 ```
 
-In a stack of hand-written SQL, where no statement sends a stale `updated_at`, a trigger that lets an explicit value win is fine. MySQL declares `ON UPDATE CURRENT_TIMESTAMP(6)` on the column, and SQLite needs a trigger scoped to the changed columns ([dialect/sqlite.md](dialect/sqlite.md)).
+In a stack of hand-written SQL, where no statement sends a stale `updated_at`, a trigger that lets an explicit value win is fine. MySQL's `ON UPDATE CURRENT_TIMESTAMP(6)` is that kind: it keeps a value the statement sets. Under an ORM that writes `updated_at` back, leave the column out of the ORM's writes, or use a `BEFORE UPDATE` trigger that always sets `NEW.updated_at = CURRENT_TIMESTAMP(6)`. SQLite needs a trigger scoped to the changed columns ([dialect/sqlite.md](dialect/sqlite.md)).
 
 ### `LANGUAGE sql` functions
 
-On Postgres, write a reusable read-only query helper as a single-statement `LANGUAGE sql STABLE` function. The planner can inline it into the calling query and use indexes, which it can't do through a `PL/pgSQL` function:
+On Postgres, write a reusable read-only query helper as a single-statement `LANGUAGE sql STABLE` function. The planner can inline it into the calling query, so the caller's filters and joins reach its indexes and row estimates. A `PL/pgSQL` function is opaque to the planner, which assumes it returns 1,000 rows:
 
 ```sql
 create function active_org_members(p_org_id bigint)
@@ -411,4 +413,4 @@ For new Postgres schema, most of this table comes from the PostgreSQL wiki's ["D
 
 A zoneless `timestamp` with an IANA zone column is right for future civil times, such as a meeting at 09:00 Berlin time. For a schedule on the wall clock, such as a reminder every day at 20:00 local time, store a validated zone and compute each instant with `(day + time) at time zone tz`. In the hour skipped when clocks go forward, two local times map to one instant, so remove duplicate instants. MySQL uses UTC `DATETIME(6)`, and SQLite uses `STRICT` tables with ISO-8601 UTC text or epochs whose unit is in the column name ([dialect/mysql.md](dialect/mysql.md), [dialect/sqlite.md](dialect/sqlite.md)).
 
-- **Clear:** Prisma and TypeORM default to quoted camelCase identifiers and `timestamp(3)`. On existing schema these aren't defects. Zoneless timestamps matter only where SQL's own `now()` runs under a session that isn't in UTC, or where the driver and the ORM parse them differently (Rule 7).
+- **Clear:** Prisma and TypeORM default to quoted camelCase identifiers, and to `timestamp(3)` and `timestamp` respectively. On existing schema these aren't defects. Zoneless timestamps matter only where SQL's own `now()` runs under a session that isn't in UTC, or where the driver and the ORM parse them differently (Rule 7).

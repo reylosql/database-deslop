@@ -21,10 +21,11 @@ ORM schema languages, such as `schema.prisma`, Drizzle's `schema.ts` and TypeORM
 | Tool | `CHECK` / partial unique index | Generated column | Views, triggers, RLS |
 | --- | --- | --- | --- |
 | **Prisma** | Custom SQL via `prisma migrate dev --create-only` | Custom SQL migration, and leave the column out of writes; `@default(dbgenerated(...))` can break `db pull` | Custom SQL migration; the `views` preview is read-only |
-| **Drizzle Kit** | `check()` and `.where(...)` on Postgres and SQLite, or custom SQL via `drizzle-kit generate --custom` | `.generatedAlwaysAs(...)` | Custom SQL via `--custom` |
+| **Drizzle Kit** | `check()`, and `.where(...)` for a partial index on Postgres and SQLite; otherwise custom SQL via `drizzle-kit generate --custom` | `.generatedAlwaysAs(...)` | `pgView`, `pgPolicy` and `.enableRLS()` on Postgres; triggers via `--custom` |
 | **Knex / Kysely** | `knex.schema.raw(...)` or `` sql`...`.execute(db) `` in a migration | Raw SQL; declare it `GeneratedAlways<T>` in Kysely | Raw SQL in a migration |
 | **TypeORM** | `@Check(...)`, `@Index({ where: ... })` or `queryRunner.query(...)` | `@Column({ generatedType: 'STORED', asExpression: ... })` | `queryRunner.query(...)` |
-| **Sequelize / MikroORM** | `queryInterface.sequelize.query(...)` or `this.addSql(...)` | Raw SQL; mark the attribute read-only | Raw SQL in a migration |
+| **Sequelize** | `queryInterface.sequelize.query(...)` | Raw SQL; mark the attribute read-only | Raw SQL in a migration |
+| **MikroORM** | `@Check(...)`, or `this.addSql(...)` in a migration | `@Property({ generated: ... })` | `this.addSql(...)` in a migration |
 | **SQL-first** (Reylo Migrate, Atlas, dbmate, Goose, plain `.sql`) | SQL | SQL | SQL |
 
 Running `db pull` drops nothing from a live database. But a later schema push, a generated migration, or a test database rebuilt from the schema language leaves out every object that exists only in SQL, without a warning. Diff every generated migration before applying it.
@@ -43,14 +44,14 @@ Whether a pending migration is atomic, and whether it can run `CREATE INDEX CONC
 | **Knex** | One transaction around all pending migrations, unless any file opts out, which switches the batch to one per file | `export const config = { transaction: false }` |
 | **Sequelize** (sequelize-cli, umzug) | None: `up()` runs in autocommit unless the file opens its own transaction | Works in any file that doesn't open a transaction |
 | **TypeORM** | `migrationsTransactionMode: 'all'` by default | Set `transaction = false` on the class, and the mode to `'each'` or `'none'` |
-| **MikroORM 6** | One transaction around all pending migrations (`allOrNothing: true`); one per migration with `allOrNothing: false` | `isTransactional(): false`, which runs outside the batch on another connection; keep it alone in its release |
+| **MikroORM** | One transaction around all pending migrations (`allOrNothing: true`); one per migration with `allOrNothing: false` | `isTransactional(): false`, which runs outside the batch on another connection; keep it alone in its release |
 | **Reylo Migrate** | One transaction per file, with its history row; a lock wait is capped at 500 ms, and the migration reruns | Generated: indexes build `concurrently`, and constraints split into `not valid` and `validate` files; `--blocking` overrides |
-| **dbmate / Goose** | One transaction per file | `-- migrate:no-transaction`, `-- +goose NO TRANSACTION` |
+| **dbmate / Goose** | One transaction per file | `-- migrate:up transaction:false` in dbmate, `-- +goose NO TRANSACTION` in Goose |
 | **A custom runner** | Read the script (see below) | Whatever the script does |
 
-Current Prisma engines split each `migration.sql` into statements and run them one at a time, so a failure halfway through leaves the migration half applied; recover with `prisma migrate resolve`. Older engines sent the whole file as one simple-protocol script, which Postgres runs as one implicit transaction only when it holds several statements.
+Current Prisma versions split each `migration.sql` into statements and run them one at a time, so a failure halfway through leaves the migration half applied; recover with `prisma migrate resolve`. When Prisma's SQL parser can't read a file, and in older versions always, the whole file goes as one simple-protocol script, which Postgres runs as one implicit transaction when it holds several statements.
 
-On SQLite, Drizzle's migrator opens one deferred `BEGIN` for the batch, so a `PRAGMA foreign_keys` or `journal_mode` line in a migration does nothing. On Postgres, some repositories end the migrator's transaction partway through a file with `COMMIT;` and a statement breakpoint so that `CONCURRENTLY` can run. Everything after that line runs outside any transaction and has to be safe to run twice.
+On SQLite, Drizzle's migrator opens one deferred `BEGIN` for the batch, so a `PRAGMA foreign_keys` line in a migration does nothing, and `PRAGMA journal_mode = wal` fails the batch. On Postgres, some repositories end the migrator's transaction partway through a file with `COMMIT;` and a statement breakpoint so that `CONCURRENTLY` can run. Everything after that line runs outside any transaction and has to be safe to run twice.
 
 Many repositories generate migrations with `drizzle-kit` or `prisma` and apply them with a script of their own, such as a `migrate.mjs` or an upgrade command. Confirm which tool applies them before relying on the table. For a custom runner, read the script and note whether it uses one transaction per file or per batch, whether data steps run outside the transaction, and whether it sets `lock_timeout`. Check whether a `catch` records a file as applied when it sees an "already exists" error (`42P07`, `42710`), which skips the rest of that file without a trace, and whether two deploys can run it at once; take `pg_advisory_lock` around the whole sequence.
 
@@ -143,7 +144,7 @@ Adding `NOT NULL` directly scans the whole table under an `ACCESS EXCLUSIVE` loc
 
 An `ALTER TABLE` waiting behind a long query also makes every later query that conflicts with it wait, so traffic stalls behind a statement that hasn't started. Set `lock_timeout` on any DDL that blocks, with `SET LOCAL lock_timeout = '2s'` inside `BEGIN ... COMMIT` (in autocommit, `SET LOCAL` expires before the `ALTER` runs), and retry when it times out. Alter one large table in use per transaction, because taking strong locks on several in one transaction can deadlock against queries that touch them in the other order.
 
-Converting a `timestamp` column that holds UTC to `timestamptz` rewrites nothing, provided every existing value really is UTC. Use plain `timestamptz` or `timestamptz(6)`; `timestamptz(3)` forces a rewrite. Indexes on the column are still rebuilt under the `ACCESS EXCLUSIVE` lock:
+Converting a `timestamp` column to `timestamptz` rewrites nothing when the session's `TimeZone` is UTC, as below, and the result is right only if every existing value really is UTC. Use plain `timestamptz` or `timestamptz(6)`; `timestamptz(3)` forces a rewrite. Indexes on the column are still rebuilt under the `ACCESS EXCLUSIVE` lock:
 
 ```sql
 begin;
@@ -188,7 +189,7 @@ To change a JSON Schema or enum `CHECK` on a table in use, widen it first so it 
 
 Syncing the schema at runtime, or pushing it destructively, can drop columns, rebuild tables under locks, and race across replicas. Flag these against any shared or production database: TypeORM's `synchronize: true`, Sequelize's `sequelize.sync({ alter: true })` or `{ force: true }`, MikroORM's `orm.schema.updateSchema()` at runtime, and `prisma db push`, `drizzle-kit push` or `reylo db push` in a deploy script or CI job.
 
-Never edit a migration that has been applied; write a new one. Keep cluster-wide setup out of schema migrations, because `ALTER SYSTEM`, `CREATE DATABASE` and writes across databases break the throwaway databases CI replays migrations on; when RLS policies name roles, create the roles in a bootstrap script. Run migrations over a direct connection rather than through a pooler when they rely on session settings or advisory locks, which most migration tools take. Guard destructive commands by checking which database they target and with what privileges, not by a `CI` flag. Resetting a CI database is normal; block `db push --accept-data-loss`, `reset` and `wipe` against staging and production with roles and explicit environment checks.
+Never edit a migration that has been applied; write a new one. Keep cluster-wide setup out of schema migrations, because `ALTER SYSTEM`, `CREATE DATABASE` and writes across databases break the throwaway databases CI replays migrations on; when RLS policies name roles, create the roles in a bootstrap script. Run migrations over a direct connection rather than through a pooler when they rely on session settings or a session-level advisory lock, which Prisma's and Kysely's migrators take. Drizzle's, TypeORM's, MikroORM's and umzug's migrators take no lock at all, so two deploys that start together can both apply the same pending files; run migrations as a single release step, or take `pg_advisory_lock` around the call. Guard destructive commands by checking which database they target and with what privileges, not by a `CI` flag. Resetting a CI database is normal; block `db push --accept-data-loss`, `reset` and `wipe` against staging and production with roles and explicit environment checks.
 
 - **Find:** `synchronize:`, `.sync(`, `updateSchema(`, `db push` and `drizzle-kit push` in application code, Dockerfiles, CI workflows and `package.json` scripts.
 - **Clear:** Push commands aimed only at local or throwaway CI databases.

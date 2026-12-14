@@ -6,7 +6,7 @@ Load this pack only when the repository uses `pg` or `@neondatabase/serverless`.
 
 ## 1. Runtime type traps
 
-These apply to raw `pg` results. A layer that passes its own `types` decodes on its own terms: Prisma's adapter and Reylo per query, where a global `setTypeParser` reaches only raw `pool.query` calls; Sequelize per connection, falling back to the global parsers for every type it doesn't map ([../orm/sequelize.md](../orm/sequelize.md)). Check which types the layer maps before applying the traps below.
+These apply to raw `pg` results. A layer that passes its own parsers decodes the types it maps on its own terms and leaves the rest to `pg`'s global parsers. Reylo maps every type, per query, so a global `setTypeParser` reaches only raw `pool.query` calls. Prisma's adapter maps dates, times, `numeric`, money, JSON and `bytea`, per query, so a global `setTypeParser(20, Number)` still rounds its `BigInt` fields. Sequelize maps its own per connection ([../orm/sequelize.md](../orm/sequelize.md)). Check which types the layer maps before applying the traps below.
 
 - **`int8` (`BIGINT`), `numeric`, and `count(*)` return strings:** `pg` returns OID 20 (`int8`) and OID 1700 (`numeric`) as JS strings (`"42"`). Hand-written type annotations like `res.rows as { count: number }[]` compile cleanly while `row.count + 1` evaluates to `"421"`.
   - **Do not confuse with >2^53 truncation:** `Number(row.count)` is fine for bounded counts; use `BigInt(row.id)` or keep strings for 64-bit IDs/snowflakes and integer cents or decimal strings for money.

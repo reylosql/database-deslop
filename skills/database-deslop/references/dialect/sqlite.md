@@ -62,7 +62,7 @@ When the migration runner opens the transaction itself (Drizzle, any batch runne
 
 ## 3. Transactions and connections (#23, #24, #27, #31)
 
-- **`BEGIN IMMEDIATE` for writes:** under `WAL`, a deferred `BEGIN` that reads first and later writes fails with `SQLITE_BUSY` regardless of `busy_timeout`. Start write transactions with `BEGIN IMMEDIATE` (`db.transaction(fn).immediate()` in `better-sqlite3`).
+- **`BEGIN IMMEDIATE` for writes:** under `WAL`, a deferred `BEGIN` that reads first and later writes fails with `SQLITE_BUSY` when another connection commits a write in between, regardless of `busy_timeout`. Start write transactions with `BEGIN IMMEDIATE` (`db.transaction(fn).immediate()` in `better-sqlite3`).
 - **Synchronous transactions:** `better-sqlite3` and `node:sqlite` transactions are synchronous; an `async` callback commits post-`await` writes outside the transaction.
 - **`INSERT OR REPLACE` deletes then inserts**, firing `ON DELETE CASCADE` on children and resetting omitted columns. It also resolves a conflict on **any** unique index by deleting the other row, so a check-then-insert retried on a unique violation never sees one, and a concurrent writer's row vanishes. Use a plain `INSERT`, or `INSERT ... ON CONFLICT DO UPDATE`.
 - **Pragmas:** `journal_mode = WAL` persists on the file; `foreign_keys` and `busy_timeout` are per connection. `better-sqlite3` 13+ and `node:sqlite` enable `foreign_keys = 1` by default.

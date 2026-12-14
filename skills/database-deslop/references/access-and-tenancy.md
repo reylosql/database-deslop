@@ -77,7 +77,7 @@ Matching the repository's id alone isn't enough. A transferred repository keeps 
 
 A filter value that is missing should fail the request, not drop the condition. Most TypeScript query layers can drop a condition without an error:
 
-- Prisma treats `undefined` as "leave this filter out", at every depth, unless `strictUndefinedChecks` is on. With `teamId` undefined, `{ OR: [{ userId }, { parent: { teamId } }] }` becomes `{ parent: {} }`, which matches every row that has a parent.
+- Prisma treats `undefined` as "leave this filter out" unless `strictUndefinedChecks` is on. With `teamId` undefined, `findFirst({ where: { id, teamId } })` finds the row by `id` alone, and `updateMany({ where: { teamId } })` updates every row. Inside a relation filter the result depends on the shape: `{ OR: [{ userId }, { parent: { is: { teamId } } }] }` matches every row that has a parent, while the shorthand `{ parent: { teamId } }` in the same `OR` drops out of it. Log the SQL (`log: ["query"]`) before calling a nested case confirmed.
 - Drizzle drops `.where(undefined)`, and `and(undefined, undefined)` returns `undefined`.
 - Kysely's builders are immutable, so a `.where()` whose result is thrown away never applies.
 - MikroORM with `ignoreUndefinedInQuery: true` removes `undefined` keys at every depth, on writes too. A helper that compiles the `WHERE` and adds it only when it is non-empty then updates or deletes the whole table.
@@ -107,7 +107,7 @@ Bind every value. Identifiers can't be parameters, so check them against a fixed
 | Layer | Escape hatch | Safe form |
 | --- | --- | --- |
 | Prisma | `$queryRawUnsafe`, `$executeRawUnsafe`, `Prisma.raw(input)` | Tagged `` $queryRaw`...` `` and `Prisma.sql` |
-| Drizzle, Kysely | `sql.raw(...)`; in Kysely also `sql.lit(...)` and `sql.ref(...)` | Tagged `` sql`...` ``, and `sql.identifier` for names |
+| Drizzle, Kysely | `sql.raw(...)`; in Kysely also `sql.lit(...)` | Tagged `` sql`...` ``; for names, `sql.identifier` in Drizzle or `sql.ref` and `sql.table` in Kysely, fed from a fixed list |
 | Knex | `` knex.raw(`... ${x}`) `` | `knex.raw('... ?', [x])` |
 | TypeORM | `` manager.query(`... ${x}`) ``, `` .where(`email = '${x}'`) `` | A parameter array or named parameters |
 | Sequelize | `` sequelize.query(`... ${x}`) `` | `replacements` or `bind` |
@@ -117,8 +117,8 @@ Bind every value. Identifiers can't be parameters, so check them against a fixed
 Send a dynamic `ORDER BY` column or direction through an explicit map:
 
 ```ts
-const SORTS = { created: sql`created_at`, title: sql`title` } as const;
-const order = SORTS[input.sort] ?? SORTS.created;
+const sort = z.enum(["created", "title"]).catch("created").parse(input.sort);
+const order = { created: sql`created_at`, title: sql`title` }[sort];
 ```
 
 - **Find:** the escape hatches above; then trace every interpolated value to where it came from.
@@ -155,7 +155,7 @@ When `project_id` is nullable, a plain `ON DELETE SET NULL` on `(tenant_id, proj
 Audit this section only where the schema turns RLS on. Setting the tenant per transaction with `SET LOCAL` keeps it from leaking across pooled connections, but it isn't authenticated identity: trusted server code has to set it in each transaction, connected as a role that is neither a superuser nor `BYPASSRLS`. Then check each of these:
 
 1. The table has `FORCE ROW LEVEL SECURITY` as well as `ENABLE`. A table's owner bypasses RLS unless `FORCE` is set, and most ORM setups connect as the owner.
-2. Each policy has both `USING` and `WITH CHECK`, so that a tenant can't move a row to another tenant by updating `tenant_id`.
+2. No policy lets a row leave its tenant. A `FOR ALL` or `FOR UPDATE` policy with only `USING` applies it to new rows too, so that shape is safe. A tenant can move a row to another tenant when a `WITH CHECK` is looser than its `USING`, or when an `INSERT` or `UPDATE` policy's `WITH CHECK` doesn't test the tenant. Permissive policies combine with `OR`, so any one that passes admits the row.
 3. The setting is read through `NULLIF(current_setting('app.tenant_id', true), '')`. After a transaction that ran `SET LOCAL` commits, the setting reads `''` rather than `NULL`, and `''::bigint` fails in any later query on that connection that sets no tenant.
 4. Every view over an RLS table is created `WITH (security_invoker = true)` `[PG15+]`. An ordinary view runs as its owner and bypasses RLS.
 5. Every `SECURITY DEFINER` helper sets `search_path = ''`, lives in a private schema, and has `EXECUTE` revoked from `PUBLIC`.

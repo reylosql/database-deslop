@@ -33,7 +33,7 @@ A Prisma callback that takes no parameter, `$transaction(async () => …)`, runs
 2. A helper that opens its own transaction while its caller is already in one. The helper's transaction commits on its own, even if the caller rolls back, and it holds a second connection; at saturation, two connections per request can deadlock a small pool. Pass the caller's client down instead, then re-read what the caller does after the helper returns, because the helper's locks are now held until the caller commits.
 3. Writes in `items.forEach(async ...)`, or any promise nobody awaits, which run after `COMMIT` or `ROLLBACK`.
 4. A database error caught inside a Postgres transaction without a `SAVEPOINT`. The transaction is now aborted (`25P02`), and every later statement fails, while the handler may still return 200.
-5. An `async` callback passed to `better-sqlite3`'s synchronous `db.transaction(...)`, which throws and commits whatever ran after the first `await`. HTTP drivers with no session, such as D1 and Neon's HTTP driver, have no interactive transactions; use `batch()`.
+5. An `async` callback passed to `better-sqlite3`'s synchronous `db.transaction(...)`, which throws, rolls back what ran before the first `await`, and leaves everything after it to run outside any transaction, each statement committing on its own. HTTP drivers with no session, such as D1 and Neon's HTTP driver, have no interactive transactions; use `batch()`.
 6. `Promise.all([tx.query(a), tx.query(b)])` on one transaction's connection, which either errors or runs the queries one after another anyway. Await them in turn.
 
 - **Find:**
@@ -126,6 +126,8 @@ select count(*) from inbox_tasks where workspace_id = $1 and created_at > now() 
 -- insert only if under the cap
 commit;
 ```
+
+This relies on `READ COMMITTED`, Postgres's default. Under `REPEATABLE READ`, the lock call takes the snapshot before the lock is granted, so the count misses what the previous holder inserted; use the counter row there.
 
 Or keep a counter row and put the cap in its `UPDATE`: `update quotas set used = used + 1 where scope = $1 and used < $2 returning used`.
 
@@ -273,7 +275,7 @@ Create one pool or client per process. A new `Pool`, `PrismaClient`, `DataSource
 
 An unhandled `'error'` event on a `pg` pool crashes Node, so attach a listener. A checked-out client that is never released drains the pool, so release it in `finally`. `ssl: { rejectUnauthorized: false }` turns off certificate validation.
 
-Behind PgBouncer in transaction mode, named prepared statements collide across sessions unless PgBouncer is 1.21 or later with `max_prepared_statements` set, or the driver sets `prepare: false`. Cloudflare Hyperdrive supports them natively.
+Behind PgBouncer in transaction mode, named prepared statements collide across sessions unless PgBouncer is 1.21 or later with `max_prepared_statements` above zero (200 by default since 1.24), or the driver sets `prepare: false`. Cloudflare Hyperdrive supports them natively.
 
 Set the timeouts explicitly: a connection-acquire timeout (`connectionTimeoutMillis`), `statement_timeout`, `lock_timeout` and `idle_in_transaction_session_timeout` on Postgres, and `max_execution_time` on MySQL. Setting them per transaction with `SET LOCAL` or `set_config(..., true)` counts, and works behind a pooler. Stream large exports with a cursor (`pg-cursor`, `pg-query-stream`, `mysql2`'s `.stream()`) rather than buffering every row in memory.
 

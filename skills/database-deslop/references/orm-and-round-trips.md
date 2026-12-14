@@ -17,7 +17,7 @@ Writes have the same shape. An `insert` or `update` per row collapses into one b
 Fetching a whole table, or a user's whole history, and then filtering, sorting or counting it in memory moves every row across the wire. Push the predicate, the `ORDER BY`, the `LIMIT` and the aggregate into SQL, and stream exports that run to megabytes.
 
 - **Find:** an `await` on a query inside a `for`, `forEach`, `map` or resolver; `.filter(`, `.sort(` or `.length` applied to a query result that had no `where` or `limit`.
-- **Clear:** Prisma's `include` and Drizzle's relational `with`, which load relations in a constant number of `WHERE fk IN (...)` queries; loops over a small, bounded list, such as a handful of configured providers; and per-row writes that must call an external API per row anyway.
+- **Clear:** Prisma's `include`, which loads each relation with one `WHERE fk IN (...)` query, and Drizzle's relational `with`, which builds one statement with a lateral subquery per relation; loops over a small, bounded list, such as a handful of configured providers; and per-row writes that must call an external API per row anyway.
 
 ## 2. Sibling-collection joins (#37)
 
@@ -70,7 +70,7 @@ select
 from posts;
 ```
 
-MySQL has no `FILTER`. Use `SUM(published AND created_at >= ?)` and `SUM(NOT published)` instead, each wrapped in `COALESCE(..., 0)`, since `SUM` over an empty table returns `NULL`.
+MySQL has no `FILTER`. Use `SUM(published AND created_at >= ?)` and `SUM(NOT published)` instead, each wrapped in `COALESCE(..., 0)`, since `SUM` over an empty table returns `NULL`. `SUM` returns a `DECIMAL`, which `mysql2` reads as a string by default, so cast a count with `CAST(... AS SIGNED)`.
 
 ### Filling empty columns, and partial JSON updates
 

@@ -1,0 +1,75 @@
+/* Darjeeling's shared stylesheet (darjeeling/dist/style.css): Tailwind's base, the theme's defaults,
+   the selection colour and the cursors. Below it, only what is this site's own: its faces and its
+   palette, which components/page.css reads. */
+@import 'darjeeling/style.css';
+
+/* The page's three faces (app/fonts.css, which app/root.tsx links), as the variables Darjeeling's
+   stylesheet and components/page.css read: IBM Plex Sans for text, behind it its size-adjusted
+   Arial; Geist Mono for code, behind it the system's monospace; Newsreader for the headings. */
+:root {
+  --font-text: 'IBM Plex Sans', 'IBM Plex Sans Fallback', sans-serif;
+  --font-code: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+  --font-serif: 'Newsreader', 'Iowan Old Style', Georgia, serif;
+}
+
+/* ── Neutral greys and one yellow ────────────────────────────────────────────
+   Every surface and rule is a colourless grey, near-black by night and white by
+   day, so the yellow is the page's only colour: it marks links, the active
+   table-of-contents entry and the rules' permalinks. In light mode the yellow is
+   a fill alone (a rule, a wash) and what it would colour as text is near-black,
+   since yellow text can't hold its contrast on white. By night it is #fbc40e,
+   by day a warm gold. ───────────────────────────────────────────────────────── */
+
+:root {
+  --dk-accent: hsl(44, 100%, 55%);
+
+  --color-fd-background: hsl(0, 0%, 100%);
+  --color-fd-foreground: hsl(0, 0%, 16%);
+  --color-fd-headings: hsl(0, 0%, 5%);
+  --color-fd-muted: hsl(0, 0%, 96%);
+  --color-fd-muted-foreground: hsl(0, 0%, 40%);
+  --color-fd-popover: hsl(0, 0%, 100%);
+  --color-fd-popover-foreground: hsl(0, 0%, 16%);
+  --color-fd-card: hsl(0, 0%, 98%);
+  --color-fd-card-foreground: hsl(0, 0%, 16%);
+  --color-fd-border: hsl(0, 0%, 89%);
+  --color-fd-primary: hsl(0, 0%, 9%);
+  --color-fd-primary-foreground: hsl(0, 0%, 100%);
+  --color-fd-secondary: hsl(0, 0%, 97%);
+  --color-fd-secondary-foreground: hsl(0, 0%, 16%);
+  --color-fd-accent: hsl(0, 0%, 94%);
+  --color-fd-accent-foreground: hsl(0, 0%, 5%);
+  --color-fd-ring: hsl(44, 100%, 55%);
+
+  --color-fd-info: hsl(212, 45%, 42%);
+  --color-fd-warning: hsl(40, 92%, 36%);
+  --color-fd-success: hsl(150, 40%, 32%);
+  --color-fd-error: hsl(2, 60%, 45%);
+}
+
+.dark {
+  --dk-accent: #fbc40e;
+
+  --color-fd-background: hsl(0, 0%, 5.5%);
+  --color-fd-foreground: hsl(0, 0%, 86%);
+  --color-fd-headings: hsl(0, 0%, 98%);
+  --color-fd-muted: hsl(0, 0%, 10%);
+  --color-fd-muted-foreground: hsl(0, 0%, 63%);
+  --color-fd-popover: hsl(0, 0%, 8%);
+  --color-fd-popover-foreground: hsl(0, 0%, 86%);
+  --color-fd-card: hsl(0, 0%, 8.5%);
+  --color-fd-card-foreground: hsl(0, 0%, 86%);
+  --color-fd-border: hsl(0, 0%, 17%);
+  --color-fd-primary: #fbc40e;
+  --color-fd-primary-foreground: hsl(0, 0%, 5.5%);
+  --color-fd-secondary: hsl(0, 0%, 9%);
+  --color-fd-secondary-foreground: hsl(0, 0%, 98%);
+  --color-fd-accent: hsl(0, 0%, 14%);
+  --color-fd-accent-foreground: hsl(0, 0%, 98%);
+  --color-fd-ring: #fbc40e;
+
+  --color-fd-info: hsl(212, 60%, 70%);
+  --color-fd-warning: hsl(46, 90%, 60%);
+  --color-fd-success: hsl(150, 40%, 60%);
+  --color-fd-error: hsl(2, 70%, 68%);
+}

@@ -1,0 +1,27 @@
+{
+  "name": "database-deslop-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "node darjeeling/sync.mjs . --check && tsc && vite build && darjeeling-check-links build/client --site \"$(node scripts/site-url.mjs)\" && darjeeling-check-headings build/client && darjeeling-check-routes build/client --lock routes.lock --vercel vercel.json",
+    "start": "vite preview --outDir build/client"
+  },
+  "dependencies": {
+    "@vercel/analytics": "2.0.1",
+    "darjeeling": "file:./darjeeling",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "shiki": "4.4.3"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/node": "^26.3.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vercel/og": "0.11.1",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.9.0",
+    "vite": "8.3.4"
+  }
+}

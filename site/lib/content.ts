@@ -1,7 +1,7 @@
 // Pure client- and build-safe metadata, types, and UI constants for the site. No rule prose or stack
 // pack Markdown lives here: the skill's own Markdown (`skills/database-deslop/` in this repository)
 // is read at build time by `lib/loader.ts`.
-import site from '../docs.config';
+import site from '../docs.config.ts';
 
 /** The site's address and repository, from docs.config.ts, the one place each is written. */
 export const SITE_URL = site.url;

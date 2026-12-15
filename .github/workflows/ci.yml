@@ -16,6 +16,23 @@ jobs:
       - name: Validate skill frontmatter, stack packs, links, and manifests
         run: node scripts/validate.mjs
 
+  site:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v4
+      - uses: nubjs/setup-nub@8c7bade1432a9acf9a7ad169aa7288713d046161 # v0.6.2
+        with:
+          nub-version: "0.11.3"
+          node-version: "24"
+          working-directory: site
+      - name: Install the site's dependencies
+        run: nub install --frozen-lockfile
+      - name: Build the site and check its links, headings, and routes
+        run: nub run build
+
   sql-fixtures:
     runs-on: ubuntu-latest
     strategy:

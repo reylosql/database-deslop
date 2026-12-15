@@ -6,7 +6,7 @@ import { defineSite } from 'darjeeling/site';
 // domain is changing that one line.
 export default defineSite({
   name: 'Database Deslop',
-  url: 'https://databasedeslop.com',
+  url: 'https://dbdeslop.com',
   repo: 'https://github.com/reylosql/database-deslop',
   title: 'Database Deslop — Thirty-seven database rules for coding agents',
   description: 'Thirty-seven database rules for coding agents. Postgres, MySQL, and SQLite. Pure Markdown.',

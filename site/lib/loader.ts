@@ -224,7 +224,7 @@ export function loadDeslopIndex(): LoadedDeslopIndex {
     throw new Error(`Parsed ${categories.length} categories and ${totalRules} rules from SKILL.md`);
   }
   if (totalRules !== RULE_COUNT) {
-    throw new Error(`SKILL.md has ${totalRules} rules, and the site's copy states ${RULE_COUNT}: update RULE_COUNT in lib/content.ts, the count in words in docs.config.ts, and the examples in lib/highlight.ts`);
+    throw new Error(`SKILL.md has ${totalRules} rules, and the site's copy states ${RULE_COUNT}: update RULE_COUNT in lib/content.ts and the examples in lib/highlight.ts`);
   }
 
   return {

@@ -18,7 +18,7 @@ export function meta({ loaderData }: Route.MetaArgs<typeof loader>): Route.MetaD
   const { data } = loaderData;
   const url = urlOf(site, data.pack.slug);
   const title = `${data.plainTitle} — ${site.name}`;
-  const description = `${data.pack.label} audit & design checklist for coding agents (${data.pack.scope}). Pure Markdown stack pack from ${site.name}.`;
+  const description = `${site.name} rules for ${data.pack.label} (${data.pack.scope}): SQL schema, migration, and query checks for coding agents.`;
   return [
     { title },
     { name: 'description', content: description },

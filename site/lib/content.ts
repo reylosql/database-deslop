@@ -9,9 +9,8 @@ export const DESLOP_REPO_URL = site.repo;
 export const DESLOP_REFS_BASE_URL = `${DESLOP_REPO_URL}/blob/main/skills/database-deslop/references`;
 
 /**
- * How many numbered rules SKILL.md holds, as the page's copy states it, in figures here and in words
- * in docs.config.ts's title and description. `lib/loader.ts` fails the build when the skill's count
- * differs, so the copy never goes stale.
+ * How many numbered rules SKILL.md holds, as the page states it. `lib/loader.ts` fails the build when
+ * the skill's count differs, so the page never goes stale.
  */
 export const RULE_COUNT = 37;
 

@@ -2,7 +2,6 @@
 
 import { useMemo, useState } from 'react';
 import {
-  DESLOP_CLI_COMMAND,
   DESLOP_CORE_GUIDES,
   DESLOP_INSTALL_TABS,
   DESLOP_PACK_GROUP_LABELS,
@@ -63,7 +62,6 @@ export type LandingPageProps = {
 
 export function LandingPage({ categories, skillMarkdown, examples }: LandingPageProps) {
   const [copiedSkill, setCopiedSkill] = useState(false);
-  const [copiedCli, setCopiedCli] = useState(false);
   const [activeInstallId, setActiveInstallId] = useState(DESLOP_INSTALL_TABS[0]!.id);
   const [copiedInstall, setCopiedInstall] = useState(false);
   const [copiedUsage, setCopiedUsage] = useState(false);
@@ -72,13 +70,13 @@ export function LandingPage({ categories, skillMarkdown, examples }: LandingPage
 
   const tocItems = useMemo<TocItem[]>(
     () => [
+      { title: 'Install', url: '#install', depth: 2 },
       ...categories.map((cat) => ({
         title: cat.title,
         url: `#${cat.id}`,
         depth: 2,
       })),
       { title: 'Stack packs', url: '#stack-packs', depth: 2, appendix: true },
-      { title: 'Install', url: '#install', depth: 2, appendix: true },
     ],
     [categories],
   );
@@ -87,12 +85,6 @@ export function LandingPage({ categories, skillMarkdown, examples }: LandingPage
     void copyText(skillMarkdown);
     setCopiedSkill(true);
     setTimeout(() => setCopiedSkill(false), 1800);
-  };
-
-  const handleCopyCli = () => {
-    void copyText(DESLOP_CLI_COMMAND);
-    setCopiedCli(true);
-    setTimeout(() => setCopiedCli(false), 1800);
   };
 
   const handleCopyInstall = () => {
@@ -168,24 +160,78 @@ export function LandingPage({ categories, skillMarkdown, examples }: LandingPage
                     </span>
                   </span>
                 </button>
-
-                <span className="ds-actions-sep" aria-hidden="true" />
-
-                <button
-                  type="button"
-                  className="ds-cli-trigger"
-                  onClick={handleCopyCli}
-                  aria-label="Copy CLI install command"
-                  data-copy-cli=""
-                >
-                  <span className="ds-cli-prompt" aria-hidden="true">$</span>
-                  <span className="ds-cli-text">{DESLOP_CLI_COMMAND}</span>
-                  <CopyIcon done={copiedCli} className="ds-cli-icon" />
-                </button>
               </div>
             </header>
 
             <TocMobile items={tocItems} />
+
+            <section className="ds-section ds-section-install" aria-labelledby="install">
+              <div className="ds-section-head">
+                <h2 id="install">
+                  <a className="ds-heading-link" href="#install">
+                    Install
+                  </a>
+                </h2>
+              </div>
+
+              <p className="ds-section-intro">
+                Install as a skill for Claude Code, Codex, Cursor, or any agent that reads <code>SKILL.md</code> — or
+                curl the standalone memo directly.
+              </p>
+
+              <div className="ds-install-box">
+                <div className="ds-install-tabs" role="tablist" aria-label="Install methods">
+                  {DESLOP_INSTALL_TABS.map((tab) => {
+                    const selected = tab.id === activeInstall.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        className={selected ? 'ds-install-tab ds-install-tab-active' : 'ds-install-tab'}
+                        onClick={() => {
+                          setActiveInstallId(tab.id);
+                          setCopiedInstall(false);
+                        }}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="ds-install-cmd-row">
+                  <code className="ds-install-cmd">{activeInstall.command}</code>
+                  <button
+                    type="button"
+                    className="ds-install-copy"
+                    onClick={handleCopyInstall}
+                    aria-label="Copy install command"
+                  >
+                    <CopyIcon done={copiedInstall} className="ds-pack-icon" />
+                    <span>{copiedInstall ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+                <p className="ds-install-note">{activeInstall.note}</p>
+              </div>
+
+              <div className="ds-usage">
+                <div className="ds-usage-head">
+                  <span className="ds-usage-label">Example prompts</span>
+                  <button
+                    type="button"
+                    className="ds-usage-copy"
+                    onClick={handleCopyUsage}
+                  >
+                    <CopyIcon done={copiedUsage} className="ds-pack-icon" />
+                    <span>{copiedUsage ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+                <pre className="ds-usage-pre">
+                  <code>{DESLOP_USAGE_PROMPTS}</code>
+                </pre>
+              </div>
+            </section>
 
             {categories.map((category) => (
               <section key={category.id} className="ds-section ds-section-chapter" aria-labelledby={category.id}>
@@ -288,75 +334,6 @@ export function LandingPage({ categories, skillMarkdown, examples }: LandingPage
                     </a>
                   ))}
                 </div>
-              </div>
-            </section>
-
-            <section className="ds-section ds-section-appendix ds-section-install" data-kicker="§ B" aria-labelledby="install">
-              <div className="ds-section-head">
-                <h2 id="install">
-                  <a className="ds-heading-link" href="#install">
-                    Install
-                  </a>
-                </h2>
-                <span className="ds-section-range">Pure Markdown</span>
-              </div>
-
-              <p className="ds-section-intro">
-                Install as a skill for Claude Code, Codex, Cursor, or any agent that reads <code>SKILL.md</code> — or
-                curl the standalone memo directly.
-              </p>
-
-              <div className="ds-install-box">
-                <div className="ds-install-tabs" role="tablist" aria-label="Install methods">
-                  {DESLOP_INSTALL_TABS.map((tab) => {
-                    const selected = tab.id === activeInstall.id;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={selected}
-                        className={selected ? 'ds-install-tab ds-install-tab-active' : 'ds-install-tab'}
-                        onClick={() => {
-                          setActiveInstallId(tab.id);
-                          setCopiedInstall(false);
-                        }}
-                      >
-                        {tab.label}
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="ds-install-cmd-row">
-                  <code className="ds-install-cmd">{activeInstall.command}</code>
-                  <button
-                    type="button"
-                    className="ds-install-copy"
-                    onClick={handleCopyInstall}
-                    aria-label="Copy install command"
-                  >
-                    <CopyIcon done={copiedInstall} className="ds-pack-icon" />
-                    <span>{copiedInstall ? 'Copied' : 'Copy'}</span>
-                  </button>
-                </div>
-                <p className="ds-install-note">{activeInstall.note}</p>
-              </div>
-
-              <div className="ds-usage">
-                <div className="ds-usage-head">
-                  <span className="ds-usage-label">Example prompts</span>
-                  <button
-                    type="button"
-                    className="ds-usage-copy"
-                    onClick={handleCopyUsage}
-                  >
-                    <CopyIcon done={copiedUsage} className="ds-pack-icon" />
-                    <span>{copiedUsage ? 'Copied' : 'Copy'}</span>
-                  </button>
-                </div>
-                <pre className="ds-usage-pre">
-                  <code>{DESLOP_USAGE_PROMPTS}</code>
-                </pre>
               </div>
             </section>
 

@@ -7,7 +7,6 @@ import site from '../docs.config.ts';
 export const SITE_URL = site.url;
 export const DESLOP_REPO_URL = site.repo;
 export const DESLOP_REFS_BASE_URL = `${DESLOP_REPO_URL}/blob/main/skills/database-deslop/references`;
-export const DESLOP_CLI_COMMAND = 'npx skills add reylosql/database-deslop';
 
 /**
  * How many numbered rules SKILL.md holds, as the page's copy states it, in figures here and in words
@@ -331,7 +330,7 @@ export const DESLOP_INSTALL_TABS: InstallTab[] = [
   },
   {
     id: 'curl',
-    label: 'curl /index.md',
+    label: 'curl',
     command: `curl -fsSL ${SITE_URL}/index.md`,
     note: 'Fetches the self-contained rulebook directly as text/markdown.',
   },

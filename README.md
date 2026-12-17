@@ -1,8 +1,4 @@
-<p align="center">
-  <img src="assets/logo.png" width="160" alt="database-deslop logo" />
-</p>
-
-<h1 align="center">database-deslop</h1>
+<h1 align="center">Database Deslop</h1>
 
 <p align="center">
   An agent skill for auditing and designing SQL schemas, migrations, and TypeScript database layers

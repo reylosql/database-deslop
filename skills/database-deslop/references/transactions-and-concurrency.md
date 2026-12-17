@@ -1,54 +1,49 @@
-# Transactions, Concurrency & Side Effects
+# Transactions, concurrency, and side effects
 
-Most concurrency bugs in web backends come from two requests, each correct on its own, running at the same moment. The examples below use Postgres; MySQL's gap locks and SQLite's `BEGIN IMMEDIATE` are covered in [dialect/mysql.md](dialect/mysql.md) and [dialect/sqlite.md](dialect/sqlite.md).
+Most concurrency bugs come from two individually valid requests interleaving. Examples use Postgres; see [dialect/mysql.md](dialect/mysql.md) for MySQL gap locks and [dialect/sqlite.md](dialect/sqlite.md) for `BEGIN IMMEDIATE`.
 
 ## Contents
 
-1. [Transaction scope (#23)](#1-transaction-scope-23)
-2. [Guarded writes (#24)](#2-guarded-writes-24)
-3. [Checks inside the transaction (#25)](#3-checks-inside-the-transaction-25)
-4. [Set invariants and quotas (#26)](#4-set-invariants-and-quotas-26)
-5. [Find-or-create and upserts (#27)](#5-find-or-create-and-upserts-27)
-6. [Retries and idempotency (#28)](#6-retries-and-idempotency-28)
-7. [Queue claims and leases (#29)](#7-queue-claims-and-leases-29)
-8. [Side effects (#30)](#8-side-effects-30)
-9. [Pools, errors and timeouts (#31)](#9-pools-errors-and-timeouts-31)
+1. [Transaction scope (#23)](#transaction-scope-23)
+2. [Guarded writes (#24)](#guarded-writes-24)
+3. [Checks inside the transaction (#25)](#checks-inside-the-transaction-25)
+4. [Set invariants and quotas (#26)](#set-invariants-and-quotas-26)
+5. [Find-or-create and upserts (#27)](#find-or-create-and-upserts-27)
+6. [Retries and idempotency (#28)](#retries-and-idempotency-28)
+7. [Queue claims and leases (#29)](#queue-claims-and-leases-29)
+8. [Side effects (#30)](#side-effects-30)
+9. [Pools, errors, and timeouts (#31)](#pools-errors-and-timeouts-31)
 
-## 1. Transaction scope (#23)
+## Transaction scope (#23)
 
-A transaction covers only the queries that run on its handle. A write issued on the outer `db` commits on its own, even if the surrounding transaction rolls back:
+A transaction covers only queries issued on its own handle. Writes on the outer `db` commit independently even when the transaction rolls back:
 
 ```ts
 await db.transaction(async (tx) => {
   await tx.insert(orders).values(order);
-  await db.insert(orderItems).values(items); // the outer db, so this commits even if tx rolls back
+  // Bug: runs on outer db and commits even if tx rolls back
+  await db.insert(orderItems).values(items);
 });
 ```
 
-A Prisma `$transaction(async () => ...)` callback with no `tx` parameter isn't a transaction at all. Every query inside it runs on the outer `prisma` client and commits on its own. One scheduling app wrapped a multi-step cleanup with payment and email calls in `prisma.$transaction(async () => ...)`. Each write committed immediately. When the 5-second interactive-transaction timeout fired, it threw after the writes had already landed.
+Recurring mistakes in transaction code:
 
-Each ORM and driver pack documents how that stack opens a transaction. Check transaction code for these mistakes:
+1. **Outer handles:** Queries on `db`, `pool`, `prisma`, or `sql` instead of `tx`, including Prisma's parameterless `$transaction(async () => ...)` (where every write commits immediately on `prisma`).
+2. **Nested transactions:** A helper opening its own transaction while its caller already holds one commits independently and checks out a second connection, which can deadlock a small pool. Pass `tx` down, and note that the helper's locks now stay held until the caller commits.
+3. **Unawaited writes:** Calls like `items.forEach(async ...)` and unawaited promises run after `COMMIT` or `ROLLBACK`.
+4. **Swallowed Postgres errors:** Catching an error inside a transaction without a `SAVEPOINT` leaves the transaction aborted (`25P02`) while the handler may still return 200.
+5. **Async `better-sqlite3` callbacks:** Throws, rolls back before the first `await`, and leaves later writes committing outside any transaction.
+6. **HTTP drivers:** Cloudflare D1 and Neon HTTP lack interactive transactions; use `batch()`.
+7. **Parallel queries on one handle:** Running `Promise.all([tx.query(a), tx.query(b)])` either errors or serializes on the single connection; `await` in sequence.
 
-1. A query run on `db`, `pool`, `prisma`, or `sql` instead of the transaction handle.
-2. A helper that opens its own transaction while its caller is already in one. That inner transaction commits independently even if the caller rolls back, and it checks out a second connection. At saturation, needing two connections per request can deadlock a small pool. Pass the caller's client down instead. Re-read what the caller does after the helper returns, because the helper's locks now stay held until the caller commits.
-3. Writes inside `items.forEach(async ...)`, or any other unawaited promise, which end up running after `COMMIT` or `ROLLBACK`.
-4. A database error caught inside a Postgres transaction without a `SAVEPOINT`. Postgres marks the transaction aborted (`25P02`) and fails every later statement. A handler that catches the error may still return 200.
-5. An `async` callback passed to `better-sqlite3`'s synchronous `db.transaction(...)`. It throws and rolls back what ran before the first `await`, but everything after the `await` runs outside any transaction, with each statement committing on its own.
-6. A sequence of writes over an HTTP driver with no persistent session, like D1 or Neon's HTTP driver. Interactive transactions aren't available there; use `batch()` instead.
-7. Calling `Promise.all([tx.query(a), tx.query(b)])` on a single transaction connection, which either errors or runs the queries one after another anyway. Await them in turn.
+- **Find:** `transaction(async (tx` bodies referencing `db.`, `prisma.`, `pool.`, or `.run(pool`; `$transaction(async () =>`; helpers calling `transaction(` inside a caller's transaction; and `forEach(async`.
+- **Clear:** A verified tripwire rejecting outer handles inside transactions. Reads on the outer handle don't break atomicity, though they take a second connection.
 
-- **Find:**
-  - `transaction(async (tx` bodies that contain `db.`, `prisma.`, `pool.`, or `.run(pool`
-  - `$transaction(async () =>`
-  - helpers called inside a transaction that call `transaction(` themselves
-  - `forEach(async`
-- **Clear:** A tripwire that throws whenever the outer handle is used inside a transaction; verify its coverage once. A read on the outer handle isn't an atomicity bug, though each one costs a second connection.
+## Guarded writes (#24)
 
-## 2. Guarded writes (#24)
+Under Postgres `READ COMMITTED`, values read by an earlier `SELECT` can change before `UPDATE` runs; only predicates in the `UPDATE`'s own `WHERE` re-evaluate against the latest row ([PostgreSQL manual, §13.2.1](https://www.postgresql.org/docs/current/transaction-iso.html#XACT-READ-COMMITTED)).
 
-Under Postgres's default `READ COMMITTED` isolation, a value read with a plain `SELECT` can change before the `UPDATE` executes, and Postgres won't recheck what the application saw. Only a condition in the `UPDATE`'s own `WHERE` clause is re-evaluated against the latest version of the row ([PostgreSQL manual, §13.2.1](https://www.postgresql.org/docs/current/transaction-iso.html#XACT-READ-COMMITTED)). Put the precondition directly in the write, using the lightest mechanism that fits.
-
-For counters, balances, and other single-row changes, put the precondition in the `UPDATE` and require a positive amount so a negative debit can't turn into a credit:
+For balances and counters, put both the precondition and a positive-amount guard in the `UPDATE`:
 
 ```sql
 update accounts
@@ -59,7 +54,7 @@ where id = $2
 returning id, balance_cents;
 ```
 
-Status transitions, such as cancel, confirm, and reschedule, should list the allowed starting states in the `WHERE` clause and check how many rows changed. Zero rows updated means another request moved the row first:
+For status transitions (cancel, confirm, reschedule), filter on the allowed starting states and check the affected row count:
 
 ```ts
 const { count } = await prisma.booking.updateMany({
@@ -69,9 +64,9 @@ const { count } = await prisma.booking.updateMany({
 if (count === 0) throw new ConflictError("booking already changed");
 ```
 
-When an ORM reads an entire row and writes it back, guard the save with a version column: `WHERE id = $1 AND version = $2` with `SET version = version + 1`. TypeORM's `@VersionColumn` doesn't check the old value on `.save()`; it only increments the version. If computing the new value depends on logic SQL can't express, lock the row beforehand with `SELECT ... FOR UPDATE`.
+For full-row ORM saves, guard with an optimistic version check in the update (TypeORM's `@VersionColumn` doesn't check the old version on `.save()`). When computing the next state can't be expressed in SQL, lock the row first with `SELECT ... FOR UPDATE`.
 
-One-time credentials let two requests with the same code both succeed unless the write itself checks that the credential is still unused. That applies to password-reset tokens, invite tokens, backup codes, and TOTP time steps. Mark the token used conditionally and require a row back:
+Consume one-time credentials (reset links, invites, backup codes, TOTP steps) conditionally in one statement and require a returned row:
 
 ```sql
 update password_reset_tokens
@@ -82,130 +77,100 @@ where token_hash = $1
 returning user_id;
 ```
 
-Deleting a code inside `waitUntil`, `after()`, or a background task leaves it reusable long enough for concurrent requests to mint tokens before the delete runs. Consume the code first with a conditional delete and a row-count check, then mint afterwards.
+- **Deferred deletes:** Never delete a spent code in `waitUntil`, `after()`, or a background task — consume it with a conditional delete and row-count check before minting tokens.
+- **External state syncs:** Two rapid webhooks (such as Stripe checkout events) can fetch out of order and let an older snapshot overwrite a newer one. Serialize syncs per customer or guard with `WHERE synced_at < $fetch_started_at`.
+- **Find:** Reading `status`, `balance`, `count`, or `version` then writing unguarded; `waitUntil(`/`after(` deleting tokens; `findFirst` followed by `delete`/`update` by id; TOTP checks storing no last-used step; and password checks outside the transaction updating by id inside.
+- **Clear:** Writes whose `WHERE` carries the precondition, and single-writer locked crons.
 
-A sync job that fetches an external system's whole state and overwrites the local row can race itself. A Stripe checkout sends several webhooks within milliseconds. If sync A reads Stripe before the change and sync B reads after it, B can commit first, and A then commits its older snapshot over B's row. That drops a paying customer back to the free plan until the next webhook arrives. Run one sync per customer at a time, or guard the write on when the fetch started (`WHERE synced_at < $fetch_started_at`).
+## Checks inside the transaction (#25)
 
-- **Find:**
-  - a read of `status`, `balance`, `count`, or `version`, then a write of the same row with no precondition, version, or lock
-  - `waitUntil(` or `after(` around the `.delete(` of a code or token
-  - a token's `findFirst`, then a `delete` or `update` by id
-  - a one-time-password check that stores no last-used step
-  - a password hash read and verified outside the transaction, then overwritten by id inside it
-- **Clear:** A write whose `WHERE` already carries the precondition, and a path with only one writer, like a cron that holds a lock.
-
-## 3. Checks inside the transaction (#25)
-
-A permission, lock, or existence check that runs before the transaction begins, or on the outer handle inside it, can go stale before the write lands. Another request can lock the folder, delete the parent row, or revoke the role in the meantime. Take the same lock that writers use, then run the check on the transaction handle:
+A permission, lock, or existence check run before `BEGIN` (or on the outer handle) goes stale before the write lands. Take the writers' lock and run the check on `tx`:
 
 ```ts
 await db.transaction(async (tx) => {
-  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"folder:" + folderId}))`);
-  await assertFolderMutable(tx, folderId); // the helper takes tx, not the global db
+  const key = "folder:" + folderId;
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${key}))`);
+  await assertFolderMutable(tx, folderId); // takes tx, not db
   await tx.update(workflows).set({ folderId }).where(eq(workflows.id, id));
 });
 ```
 
-Every path that modifies the guarded state has to take the same lock. In an e-commerce engine, the code that recorded a promotion's use locked the promotion row `FOR UPDATE` and re-read it before writing. The path that reverted a use on a declined payment took no lock. It read `used`, computed `used - 1` in JavaScript, and wrote the absolute value back. When a revert raced a checkout, it could overwrite the checkout's increment, leaving the count behind and letting the promotion be used past its limit.
+- **Symmetric locking:** Every writer to the guarded state must take the same lock — if checkout increments `used` under `FOR UPDATE` while a decline-revert reads `used` unlocked and writes `used - 1`, a race overwrites the checkout's increment.
+- **Tripwire pitfalls:** Don't hoist checks above `transaction()` just to satisfy an outer-handle lint; pass `tx` into check helpers instead.
+- **Find:** `assert*`, `check*`, `can*`, `ensure*`, `*Allowed`, `*Blocked`, or `*Reason` called before `transaction(` or on the outer client; auth hooks (Better Auth `databaseHooks.session.create.before`, Auth.js `signIn`) reading flags changed by admin transactions; and session revocation missing on reactivation.
+- **Clear:** Checks backed by a schema constraint the write itself triggers (like a foreign key), and monotone flags that only move from refused to allowed (verify and name every writer).
 
-A tripwire that forbids the outer handle inside transactions often pushes checks above the transaction, where they stop protecting the write. Give each check helper a parameter for the transaction handle instead.
+## Set invariants and quotas (#26)
 
-- **Find:**
-  - check helpers whose result decides a write (`assert*`, `check*`, `can*`, `ensure*`, `*Allowed`, `*Blocked`, `*Reason`), called before `transaction(` or on the global client inside it
-  - auth-library hooks, such as Better Auth's `databaseHooks.session.create.before` or an Auth.js `signIn` callback, that check a flag an admin path changes inside a transaction
-  - session revocation that runs when an admin deactivates an account, but not when it is reactivated
-- **Clear:** A check backed by a constraint the write itself would violate, like a foreign key to a deleted parent. A check whose inputs only ever move from refused to allowed (for example, statuses that only advance or an exception that is never revoked) has no harmful window. Check every writer of those inputs to confirm it, and name them.
-
-## 4. Set invariants and quotas (#26)
-
-Rules like "no overlapping bookings", "at most N per day", or "20 emails an hour" have no single row to lock. If you count and then insert, two concurrent requests can both see N−1 and both insert.
-
-On Postgres, an exclusion constraint handles overlapping ranges ([modeling-and-primitives.md](modeling-and-primitives.md#8-database-primitives-10)). For a count cap, take a transaction-scoped advisory lock on the scope's key before running the count:
+Invariants like "no overlapping bookings" or "at most N per hour" span a set of rows, so an unlocked `COUNT(*)` followed by `INSERT` races. Use an exclusion constraint for overlapping ranges ([modeling-and-primitives.md](modeling-and-primitives.md#database-primitives-10)), or take a transaction-scoped advisory lock before counting:
 
 ```sql
 begin;
 select pg_advisory_xact_lock(hashtext('inbox:' || $1));
-select count(*) from inbox_tasks where workspace_id = $1 and created_at > now() - interval '1 hour';
+select count(*) from inbox_tasks
+where workspace_id = $1 and created_at > now() - interval '1 hour';
 -- insert only if under the cap
 commit;
 ```
 
-Alternatively, keep a counter row and put the cap in its `UPDATE`: `update quotas set used = used + 1 where scope = $1 and used < $2 returning used`.
+- **Counter rows and isolation:** You can also guard a counter row with `UPDATE quotas SET used = used + 1 WHERE scope = $1 AND used < $2 RETURNING used`. Use a counter row under `REPEATABLE READ`, where an advisory lock's snapshot precedes lock acquisition (`pg_advisory_xact_lock` relies on `READ COMMITTED` and works behind transaction poolers: [runtime/runtimes.md](runtime/runtimes.md)).
+- **MySQL caps:** Under InnoDB `REPEATABLE READ`, inserting then counting misses concurrent uncommitted inserts; lock the parent row `FOR UPDATE` first ([dialect/mysql.md](dialect/mysql.md)).
+- **Cache locks aren't enough:** A Redis lock (`SET NX PX` / Redlock) can expire while a slow worker still writes ([Kleppmann, "How to do distributed locking"](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html)). Back it with a SQL constraint, unique idempotency key, or fencing token.
+- **Find:** `count(` or `.length` checked against a cap before an unlocked insert, and insert-then-count in one MySQL transaction.
+- **Clear:** Exclusion constraints, unique indexes, and counter-row `UPDATE ... WHERE used < cap`.
 
-The advisory lock relies on `READ COMMITTED`, Postgres's default. Under `REPEATABLE READ`, the lock call takes the snapshot before the lock is granted, so the count misses whatever the previous holder inserted. Use a counter row there. Unlike the session-level `pg_advisory_lock`, `pg_advisory_xact_lock` is released at commit and works behind a transaction pooler ([runtime/runtimes.md](runtime/runtimes.md)).
+## Find-or-create and upserts (#27)
 
-On MySQL, inserting first and counting afterwards inside a transaction won't hold a cap. Under the default `REPEATABLE READ` isolation, the count can't see another transaction's uncommitted insert. In a link-management app enforcing a seat limit this way, two invitees accepting at once with one seat left each counted only their own insert, and both committed. Lock the parent row first instead ([dialect/mysql.md](dialect/mysql.md)).
-
-A lock in Redis or another cache, whether Redlock or `SET NX PX`, doesn't protect a database write on its own. If the lock expires while its holder is still working, the holder keeps writing without knowing it lost the lock ([Kleppmann, "How to do distributed locking"](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html)). Back whatever it serializes with a constraint or a unique idempotency key, or check a fencing token in the write.
-
-- **Find:** `count(` or `.length` compared with a limit, followed by an insert, with no lock; an insert followed by a `count` in one MySQL transaction.
-- **Clear:** A rule an exclusion constraint or unique index already enforces, and a cap held by a counter row's `UPDATE ... WHERE used < cap`.
-
-## 5. Find-or-create and upserts (#27)
-
-Every `findOrCreate`, `connectOrCreate`, `upsert`, and check-then-insert dedupe needs a `UNIQUE` constraint behind it. Without one, two concurrent first requests will both insert. An inbox that turned incoming emails into agent tasks checked whether a task already existed for an email's message id before inserting one. The message id had only a plain index. Two overlapping deliveries of the same email both passed the check and both started the agent.
-
-On Postgres, insert against the unique constraint in one round trip so only the winning insert returns a row:
+Every `findOrCreate`, `connectOrCreate`, `upsert`, and check-then-insert dedupe requires a `UNIQUE` constraint — a plain index lets concurrent first deliveries both pass the check and double-insert. Insert atomically in one round trip:
 
 ```sql
--- Postgres: one round trip, returning only a newly inserted row
+-- Postgres: returns a row only for the winning insert
 insert into webhook_events (workspace_id, message_id, payload)
 values ($1, $2, $3)
 on conflict (workspace_id, message_id) do nothing
 returning id;
 ```
 
-The `ON CONFLICT` target must name a unique constraint or index exactly, including any partial predicate or expression, or Postgres raises `42P10`. When a conflict occurs, `DO NOTHING RETURNING` returns no row, so callers that need the existing row have to re-select it or use `DO UPDATE`.
+- **Conflict targets and empty returns:** An `ON CONFLICT` target must match the exact unique index (including partial predicates and expressions) or Postgres raises `42P10`. On conflict, `DO NOTHING RETURNING` returns zero rows; re-select or use `DO UPDATE` when you need the row.
+- **Catching `23505`:** Catch unique violations outside the transaction or inside a `SAVEPOINT` — catching inside a Postgres transaction leaves it aborted.
+- **Avoid `REPLACE`:** SQLite `INSERT OR REPLACE` and MySQL `REPLACE INTO` delete the conflicting row first, firing `ON DELETE CASCADE` on children and suppressing unique-violation errors.
+- **Deduplicating `RETURNING` joins:** Make source rows `DISTINCT ON` the conflict key before joining `INSERT ... RETURNING` back to them, or one inserted row matches multiple inputs.
+- **Find:** `findFirst`/`select ... limit 1` followed by `create`/`insert` without a `UNIQUE` index in schema or migrations; dedupe loops using `INSERT OR REPLACE`, `REPLACE INTO`, or ORM `save` upserts.
+- **Clear:** Unique indexes declared in raw SQL migrations (plain indexes don't count).
 
-If you handle duplicates by catching a unique violation (`23505`) instead of using `ON CONFLICT`, catch it outside the transaction or wrap the insert in a `SAVEPOINT`. On Postgres, catching `23505` inside a transaction still leaves the transaction aborted.
+## Retries and idempotency (#28)
 
-SQLite's `INSERT OR REPLACE` and MySQL's `REPLACE INTO` delete the conflicting row and insert a new one. On a parent table, that delete fires `ON DELETE CASCADE` on its children. Even without cascades, neither statement raises an error on conflict, which breaks any retry loop that expects a unique violation.
-
-When an `INSERT ... RETURNING` is joined back to its source to see what was inserted, join on a key that is unique in the source, or make the source `DISTINCT ON` the conflict key first. Otherwise each inserted row matches several source rows, and work that was just deduplicated gets done twice.
-
-- **Find:**
-  - `findFirst` or `select … limit 1` followed by a `create` or `insert` into the same table; then check both the schema and the migrations for a unique index on those columns, since partial indexes often exist only in SQL
-  - a retry or dedupe that relies on a unique violation, where the insert is `INSERT OR REPLACE`, `REPLACE INTO`, or an ORM `save` that upserts, or where some supported adapter or dialect doesn't declare the unique constraint
-- **Clear:** A unique index that exists only in a raw-SQL migration counts. A plain index doesn't.
-
-## 6. Retries and idempotency (#28)
-
-Retry the whole transaction with bounded backoff and jitter rather than a single statement inside it, because a retryable error aborts or rolls back the entire transaction. Whether an error is safe to retry depends on whether the transaction might already have committed:
+Retry whole transactions with bounded backoff and jitter — never a single statement inside an aborted transaction:
 
 | Failure | Retry? |
 | --- | --- |
-| `40001` serialization failure, `40P01` deadlock (Postgres), `1213` (MySQL) | Yes: it was rolled back |
-| Connection lost before `COMMIT` was sent, such as a stale pooled socket at `BEGIN` | Yes: nothing committed |
+| `40001` serialization failure, `40P01` deadlock (Postgres), `1213` (MySQL) | Yes: rolled back |
+| Connection lost before `COMMIT` (such as a stale socket at `BEGIN`) | Yes: nothing committed |
 | Connection lost during `COMMIT` | Only behind an idempotency key: it may have committed |
 | `23505`, `23503`, `23514` integrity violations | No |
 
-A catch-all retry wrapper around a transaction, like `p-retry` or any helper that retries on all errors, reruns transactions that may already have committed. Generate the row id or idempotency key before the retry loop. Insert it with `ON CONFLICT DO NOTHING` so a retry finds the first attempt.
-
-Writing an idempotency record to the same database isn't enough. It has to commit in the same transaction as the effect ([Brandur Leach, "Implementing Stripe-like Idempotency Keys in Postgres"](https://brandur.org/idempotency-keys)). A credit-purchase webhook committed the credit and then stored the idempotency key's result in a separate statement. When that store failed, the handler's failure path deleted the key, so the payment provider's redelivery found no key and credited the purchase again. A service that claims a key with a lease and dies before storing the result runs into the same double-apply once the lease expires.
-
-Claim the key and apply the effect on the same transaction handle instead:
+Avoid catch-all retry wrappers such as `p-retry` around unguarded transactions. Generate the idempotency key before the retry loop, and commit it in the **same transaction** as the effect ([Brandur Leach, "Implementing Stripe-like Idempotency Keys in Postgres"](https://brandur.org/idempotency-keys)):
 
 ```ts
 await db.transaction(async (tx) => {
-  const [claimed] = await tx.insert(idempotencyKeys)
+  const [claimed] = await tx
+    .insert(idempotencyKeys)
     .values({ key: `credit:${invoice.id}` })
     .onConflictDoNothing()
     .returning();
   if (!claimed) return; // already applied
-  await addCredits(tx, accountId, amount); // the effect runs on tx
+  await addCredits(tx, accountId, amount);
 });
 ```
 
-When a transaction locks several rows, lock them in a fixed key order (`ORDER BY id FOR UPDATE`). Suppose one transfer locks account 1 and then account 2 while a concurrent transfer locks account 2 and then account 1. The two deadlock, and Postgres aborts one of them with `40P01` ([PostgreSQL manual, §13.3.4](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-DEADLOCKS)).
+- **Multi-row lock order:** Lock multiple rows in a fixed order (`ORDER BY id FOR UPDATE`) so opposing transfers don't deadlock with `40P01` ([PostgreSQL manual, §13.3.4](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-DEADLOCKS)).
+- **Application lock managers:** Acquire multiple Redis or advisory keys in sorted order or atomically (never in parallel), and release every key on every failure path.
+- **Find:** Catch-all retry wrappers around transactions, and idempotency records stored after the effect commits.
+- **Clear:** Retrying read-only queries, or single statements idempotent by construction (such as upserts to fixed values).
 
-Application lock managers, such as Redis locks and advisory-lock helpers, can deadlock when callers acquire multiple keys in inconsistent orders. Take a set of keys in sorted order or all at once, never in parallel (parallel calls have no fixed order). Release every acquired key on every failure path.
+## Queue claims and leases (#29)
 
-- **Find:** retry wrappers around transactions, and which errors they retry; idempotency helpers that store their result after the effect has committed.
-- **Clear:** Retrying a read-only query, or a single statement that is idempotent by construction, such as an upsert to a fixed value.
-
-## 7. Queue claims and leases (#29)
-
-Claim a job in one statement and give it a lease so a crashed worker's job can be reclaimed:
+Claim a job atomically in one statement with a lease so a crashed worker's job can be reclaimed:
 
 ```sql
 -- Postgres: claim one queued or lease-expired job
@@ -229,82 +194,58 @@ where j.id = next_job.id
 returning j.id, j.kind, j.payload, j.idempotency_key, j.attempts;
 ```
 
-A reclaimed job can still be running on the worker that first claimed it. Fence any completion that records a result, reschedules the job, or releases it on the claim value the worker received:
+Fence completions, reschedules, and releases on the claim token so a slow worker whose lease expired stops writing:
 
 ```sql
 update jobs
 set status = 'done', finished_at = now()
 where id = $1
   and status = 'running'
-  and attempts = $2; -- the attempts value returned by the claim
+  and attempts = $2; -- attempts returned by the claim
 ```
 
-If that completion updates zero rows, the worker lost its lease and should stop writing so it leaves the job to whichever worker holds it now. Because a reclaimed job can still run twice, handlers have to be idempotent either way.
+Queue and cron pitfalls beyond the SQL claim:
 
-A completion that only deletes the job or marks it done can skip the fence, provided any worker finishing means the work happened. Don't delete a job or mark it done before its work succeeds, because a crash or failure in between loses it. Mark it done afterwards, or move it to a retry state.
-
-A foreign-key action can move a job between states without any worker touching the queue. In one importer, items stayed `processing` until crawling finished, with a `result_bookmark_id` column defined as `ON DELETE SET NULL`. If a user deleted the imported bookmark while the item was still `processing`, the foreign key nulled that column. The stale-lease reset then read `processing` with no result as a crashed worker and requeued the item, bringing back the bookmark the user had deleted. Check the `ON DELETE` action on every column that a claim, lease, or reset reads.
-
-When the server rejects an offline-first or CRDT client's stale generation or lease, decide what happens to its unsynced edits. A client that discards them loses the user's work.
-
-Queues outside SQL need the same claim and lease. On a Redis stream, read through a consumer group with `XACK` rather than running `XRANGE` followed by `XDEL`. Hosted queues like QStash require setting both their deduplication id and their parallelism.
-
-A cron job that can run longer than its interval will overlap itself and scan the same rows concurrently. Guard it with a lock released in `finally`, or make each entry idempotent.
-
+- **Lost leases and durability:** Zero updated rows on completion means another worker reclaimed the job — stop writing (and keep handlers idempotent either way). Never delete or mark a job done before its work succeeds. Completions that only delete a job or mark it done can skip the fence when any worker finishing means the work succeeded.
+- **FK side effects on lease columns:** Never put `ON DELETE SET NULL` or `CASCADE` on a column a claim, lease, or stale-reset inspects (deleting a referenced row can silently requeue or resurrect work).
+- **Offline/CRDT clients:** Define what happens to unsynced edits when the server rejects a stale generation or lease so clients don't silently drop user data.
+- **Non-SQL queues:** Use Redis Streams consumer groups with `XACK` (not `XRANGE` + `XDEL`), and set deduplication ids and parallelism on hosted queues like QStash.
+- **Overlapping crons:** Guard crons that can outrun their schedule interval with a lock released in `finally`, or make every item idempotent.
 - **Find:**
-  - a claim or dedupe row inserted before the work, with no lease or reclaim, which delivers at most once; a run the platform kills at its duration limit loses the slots it claimed
-  - `select … where status = 'pending'` followed by a separate update
-  - `update jobs set status = … where id = $1` with no claim in the `WHERE`
-  - a lease shorter than the handler's worst case
-  - crons with no overlap guard that scan the same rows
-  - an `ON DELETE SET NULL` or `CASCADE` onto a column a claim, lease, or reset reads
-  - a lock table whose expiry column no acquire path compares with `now()`
-  - a generation or epoch bumped by a background job while a client may be offline
-- **Clear:** A claim made in one statement with a lease and a fenced completion, and a queue library whose claim and completion code has been read at the version the lockfile pins.
+  - claim/dedupe rows inserted before work with no lease or reclaim (at-most-once loss on crash)
+  - `select ... where status = 'pending'` followed by a separate update, or unfenced `update jobs set status = ... where id = $1`
+  - leases shorter than worst-case handler duration, unguarded crons, `ON DELETE SET NULL`/`CASCADE` on lease columns, lock tables never comparing expiry with `now()`, and background jobs bumping client epochs
+- **Clear:** Single-statement leased claims with fenced completions, and queue libraries audited at their lockfile-pinned version.
 
-## 8. Side effects (#30)
+## Side effects (#30)
 
-Keep network calls out of transactions. A call to Stripe, an email provider, or an LLM can take seconds, holding a connection and every lock the transaction has taken. If the transaction rolls back afterwards, the email has still gone out. In a membership platform, the handler for every subscription webhook updated the membership tier's row inside the member's transaction while writing to Stripe. Because the ORM's edit locked the tier row `FOR UPDATE` whether or not anything changed, every subscription event for that tier waited in line behind one Stripe call.
-
-An outbound webhook sent before the database write commits can announce a change that never lands. Here, the cancellation webhook goes out even if the booking update fails or loses a race with another request:
+Keep external HTTP calls (Stripe, email, LLMs) out of database transactions — they hold connections and row locks across network latency, and can't roll back if the transaction aborts. Never send webhooks or emails before the write they announce commits:
 
 ```ts
+// Bad: webhook fires even if the update fails or loses a race
 await sendCancelWebhooks(booking);
 await prisma.booking.update({ where: { id }, data: { status: "CANCELLED" } });
 ```
 
-Write and commit first, then make the external call with an idempotency key so a retry won't charge or email twice. Defer Next.js's `after()` callbacks and background job enqueues until after commit. If the call must still happen when the process dies in between, write it to a [transactional outbox](https://microservices.io/patterns/data/transactional-outbox.html) table in the same transaction. Let a worker that claims rows with a lease send it.
+Handle post-commit work safely:
 
-A few external calls cannot run concurrently at all. Two overlapping OAuth token refreshes invalidate each other, so moving the refresh after commit brings the race back. Hold a row or advisory lock across that one call, put a timeout on it, and check the state again once the lock is taken.
-
-If an external call fails and your code restores a saved copy of the row, it overwrites whatever another request changed in the meantime. Check a version column when restoring it.
-
-When a job rebuilds permission rules, an entitlement cache, or a search index after commit, readers see stale data until it runs, and permanently if the job is lost. Enqueue the rebuild through the outbox, or reconcile on a schedule. For anything that grants access, also read the source row.
-
-Don't mark a webhook's event handled until the work it asks for is done. Suppose an `invoice.paid` handler marks the invoice `completed` and then sets up the customer's domain. If the setup fails, the provider retries, the handler sees `completed` and skips the work, and the customer has paid for a domain they don't have. Claim the invoice with a conditional update, set up the domain, and mark it `completed` only afterwards.
-
+- **After-commit calls and outbox:** Commit first, then run external calls with an idempotency key (defer Next.js `after()` and queue enqueues until after commit). Use a [transactional outbox](https://microservices.io/patterns/data/transactional-outbox.html) when crash safety matters.
+- **Non-overlapping calls:** For bounded external calls that must not overlap (like OAuth refresh-token rotation), hold a row or advisory lock across that single timed call and recheck state after acquiring it.
+- **Compensating rollbacks:** If a failed external call restores a prior row snapshot, guard the restore with a version check so it doesn't clobber concurrent writes.
+- **Async rebuilds and webhook completion:** Enqueue permission, entitlement, or search-index rebuilds through an outbox or scheduled reconciliation (reading source rows for access checks). Mark a webhook `completed` only *after* its side effects finish, not before.
 - **Find:**
-  - `fetch(`, `stripe.`, `resend.`, `openai.`, `sendEmail`, or a webhook sender inside a `transaction(` body, or before the write that changes the state
-  - `after(` or an enqueue inside a transaction
-  - an enqueued permission or index rebuild after an update to a visibility, role, or sharing column
-  - an ORM `edit` or `save` of a shared parent row (a tier, plan, workspace, or product) inside a per-user transaction, which makes every user of that parent wait on one lock, worst of all beside an external call
-- **Clear:** A lock held across one bounded external call that must not run twice at once, such as a token refresh or a reconciliation against an external system's current state.
+  - `fetch(`, `stripe.`, `resend.`, `openai.`, `sendEmail`, or webhooks inside `transaction(` or before the state write
+  - `after(` or queue enqueues inside transactions, or unbacked permission/index rebuilds after visibility changes
+  - ORM `edit`/`save` on a shared parent row (tier, plan, workspace) inside a per-user transaction beside external calls
+- **Clear:** Locks held across one bounded non-overlapping external call (token refresh, external state sync).
 
-## 9. Pools, errors and timeouts (#31)
+## Pools, errors, and timeouts (#31)
 
-Create one pool or client per process. Constructing a new `Pool`, `PrismaClient`, `DataSource`, or `Knex` per request exhausts the database's connections. Under hot reload in development, keep the singleton on `globalThis`. On Cloudflare Workers, create a client per request inside `fetch` ([runtime/runtimes.md](runtime/runtimes.md)).
+Check connection lifecycle, timeouts, and TLS on every database entry point:
 
-Attach an `'error'` listener to a `pg` pool; an unhandled `'error'` event crashes Node. Release any client checked out with `pool.connect()` in `finally`, or leaked clients will drain the pool.
-
-An advisory-lock helper that holds its lock on one pooled connection while running the locked work on another needs one connection for each waiter, plus two for the holder. With a pool of 10, nine requests waiting on one hot key leave the holder no connection to do its work. Every request stalls until a timeout fires.
-
-Behind PgBouncer in transaction mode, named prepared statements collide across sessions unless PgBouncer is 1.21 or later with `max_prepared_statements` above zero (200 by default since 1.24), or the driver sets `prepare: false`. Cloudflare Hyperdrive supports named prepared statements natively.
-
-Set timeouts explicitly: a connection-acquire timeout (`connectionTimeoutMillis`), `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on Postgres, and `max_execution_time` on MySQL. Setting them per transaction with `SET LOCAL` or `set_config(..., true)` counts too, and works behind a pooler.
-
-Don't pass `ssl: { rejectUnauthorized: false }` when configuring TLS, because it turns off certificate validation.
-
-For large exports, stream rows with a cursor (`pg-cursor`, `pg-query-stream`, or `mysql2`'s `.stream()`) instead of buffering every row in memory.
-
-- **Find:** the places a `Pool`, `PrismaClient`, or `postgres(` client is constructed; `pool.connect()` with no `finally`; `rejectUnauthorized: false`.
-- **Clear:** A client created per request inside a Cloudflare Worker's `fetch`, and a second pool kept on purpose for a read replica or another role.
+- **One pool per process:** Never construct `Pool`, `PrismaClient`, `DataSource`, or `Knex` per request (keep dev hot-reload singletons on `globalThis`). Cloudflare Workers are the exception: create one client per request inside `fetch` ([runtime/runtimes.md](runtime/runtimes.md)).
+- **Listeners and checkouts:** Attach `pool.on("error", ...)` on `pg` pools so dropped idle sockets don't crash Node, and always release `pool.connect()` clients in `finally`. Don't hold an advisory lock on one pooled connection while running locked work on a second (waiters exhaust the pool and deadlock the holder).
+- **Poolers:** Behind PgBouncer in transaction mode, use PgBouncer 1.21+ with `max_prepared_statements > 0` (200 by default in 1.24+) or set `prepare: false`; Hyperdrive supports named prepared statements natively.
+- **Timeouts, TLS, and streaming:** Set `connectionTimeoutMillis`, `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` on Postgres (or per-transaction `SET LOCAL`/`set_config(..., true)` behind poolers) and `max_execution_time` on MySQL. Never set `ssl: { rejectUnauthorized: false }`. Stream large exports via cursors (`pg-cursor`, `pg-query-stream`, `mysql2` `.stream()`).
+- **Find:** Every `Pool`, `PrismaClient`, or `postgres(` constructor, `pool.connect()` without `finally`, and `rejectUnauthorized: false`.
+- **Clear:** Per-request clients inside Cloudflare Worker `fetch`, and intentional separate pools for read replicas or distinct roles.

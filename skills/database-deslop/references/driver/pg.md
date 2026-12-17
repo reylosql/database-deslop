@@ -2,35 +2,75 @@
 
 *Verified: 2026-12-14 (`pg` 8.23)*
 
-Load this pack when the repository uses `pg` or `@neondatabase/serverless`.
+Decoding, pooling, transaction, and timeout checks for node-postgres and the Neon serverless driver.
 
-## 1. Decoding (#7)
+## Decoding (#7)
 
-These defaults apply to raw `pg` results. A layer that passes its own parsers with each query decodes the types it maps itself and leaves the rest to `pg`'s global parsers. Check the ORM's pack for which types those are.
+Raw `pg` results use global type parsers by default (ORMs that pass per-query parsers override only the types they map):
 
-Both `int8` (OID 20) and `numeric` (OID 1700) come back as strings, `count(*)` included. A hand-written type assertion like `res.rows as { count: number }[]` compiles, but `row.count + 1` then evaluates to `"421"`. Calling `Number(row.count)` is fine for a bounded count. Keep 64-bit ids as `BigInt(row.id)` or strings, and money as integer cents or decimal strings. Unlike a scalar `numeric`, `numeric[]` (OID 1231) is parsed with `parseFloat` and loses precision on an array of amounts.
+| Postgres type | Default `pg` behavior | Safe fix |
+| --- | --- | --- |
+| `int8` (OID 20), `numeric` (OID 1700), `count(*)` | Returned as strings (`res.rows as { count: number }[]` gives `"42" + 1 === "421"`) | Use `Number()` for bounded counts, `BigInt()` or strings for 64-bit ids, and integer cents or decimal strings for money |
+| `numeric[]` (OID 1231) | Parsed with `parseFloat`, losing decimal precision | Cast elements to `text[]` in SQL or register a custom array parser |
+| `DATE` (OID 1082) | Parsed into local midnight (`'2026-03-01'` shifts to `'2026-02-28T15:00:00.000Z'` in `Asia/Tokyo`) | Return `'YYYY-MM-DD'` strings via `setTypeParser(1082, (v) => v)` or `col::text` |
+| `timestamptz` (OID 1184) | Truncated to milliseconds by `Date`, causing keyset cursors to skip rows sharing a millisecond | Return cursor timestamps as `created_at::text` and pass that string back |
 
-Postgres `DATE` values (OID 1082) are parsed into local midnight in the process's time zone. For example, `DATE '2026-03-01'` becomes `new Date(2026, 2, 1)`. In a time zone east of UTC, such as `Asia/Tokyo`, `.toISOString()` gives `'2026-02-28T15:00:00.000Z'`. Return dates as `'YYYY-MM-DD'` strings with `pg.types.setTypeParser(1082, (v) => v)`, or select `col::text`.
+Override `DATE` globally and return keyset cursor timestamps as text:
 
-A JavaScript `Date` keeps only milliseconds, so a `timestamptz` (OID 1184) of `'2026-03-01T00:00:00.000499+00'` comes back as `'2026-03-01T00:00:00.000Z'`. If you pass that value back as a descending keyset cursor, `(created_at, id) < ($1, $2)`, it skips rows that share the millisecond, even with the `id` tiebreaker. Return cursor timestamps as text (`created_at::text`) and pass that string back.
+```ts
+import pg from "pg";
 
-- **Find:** `res.rows as {`, `setTypeParser(`, and `new Date(` on a value that becomes a cursor.
+// Keep Postgres DATE as 'YYYY-MM-DD' instead of local midnight
+pg.types.setTypeParser(1082, (val) => val);
 
-## 2. Pools, transactions and TLS (#23, #31)
+// Keep microsecond precision for descending keyset cursors
+const { rows } = await pool.query(
+  `select id, created_at::text as cursor_ts from posts
+   where (created_at, id) < ($1::timestamptz, $2::bigint)
+   order by created_at desc, id desc limit 20`,
+  [cursorTs, cursorId],
+);
+```
 
-This section applies to code that builds a `pg.Pool`. Knex and the ORMs built on it manage their own pools, and Sequelize attaches its own `'error'` listener. For those, map these points to their pool and acquire-timeout settings.
+- **Find:** `res.rows as {`, `setTypeParser(`, and `new Date(` on a value used as a cursor.
 
-Calling `pool.query("BEGIN")`, `pool.query("INSERT ...")`, and `pool.query("COMMIT")` checks out a different connection for each statement. Nothing runs inside the transaction, and the `BEGIN` leaves an idle transaction on the pool. Check out one client with `pool.connect()`, run the transaction on it, and release it in `finally`. After a failed `ROLLBACK` or a broken connection, call `client.release(err)` so the pool discards that client.
+## Pools, transactions, and TLS (#23, #31)
 
-A helper that calls `pool.connect()` while its caller already holds a client requires two connections at once. With a small `max` and no `connectionTimeoutMillis`, concurrent requests deadlock the pool. Pass the caller's client down.
+These checks apply wherever code builds a `pg.Pool` directly (Knex and ORMs above it manage their own pools, and Sequelize attaches its own `'error'` listener — map these settings to their pool config).
 
-Attach `pool.on("error", ...)`, or an idle connection dropped by the server crashes Node with an unhandled `'error'` event.
+### Transactions and checkouts
 
-Set `connectionTimeoutMillis` (its default waits forever for a free client), along with `statement_timeout` and `idle_in_transaction_session_timeout`. Don't rely on `query_timeout` to replace them, because it's only a client-side timer that rejects the promise without cancelling the query. A CRM set `query_timeout` on its pool without `statement_timeout`, so a timed-out query kept running on the server and holding its locks after the client gave up. Set both, with `query_timeout` a little longer than `statement_timeout`.
+Calling `pool.query("BEGIN")`, `pool.query("INSERT ...")`, and `pool.query("COMMIT")` checks out a different connection per statement, so nothing runs inside the transaction and `BEGIN` leaks an idle transaction. Check out one client and release it in `finally`:
 
-Wrapping a query in `Promise.race([timeout, client.query("select pg_advisory_xact_lock($1)")])` doesn't bound the database wait. The statement keeps waiting with the connection pinned, and any `ROLLBACK` sent on that connection queues behind it. Bound the wait in SQL with `SET LOCAL lock_timeout`.
+```ts
+const client = await pool.connect();
+let failed = false;
+try {
+  await client.query("begin");
+  await client.query(
+    "insert into orders (total_cents) values ($1)",
+    [total],
+  );
+  await client.query("commit");
+} catch (err) {
+  failed = true;
+  await client.query("rollback").catch(() => {});
+  throw err;
+} finally {
+  // Pass true on failure so the pool discards a broken client
+  client.release(failed);
+}
+```
 
-Don't ship `ssl: { rejectUnauthorized: false }`, because it turns off certificate validation.
+Never call `pool.connect()` inside a helper whose caller already holds a client: needing two connections per request deadlocks a small pool without `connectionTimeoutMillis`. Pass the caller's client down.
 
-- **Find:** `pool.query("BEGIN")`, `pool.connect()` with no `finally`, pools with no `on("error"`, and `rejectUnauthorized: false` outside local configuration.
-- **Clear:** `rejectUnauthorized: false` behind an explicit operator setting for self-signed certificates that is off by default.
+### Error listeners, timeouts, and TLS
+
+Configure error handling, server-side timeouts, and certificate verification on every pool:
+
+- **Idle errors:** Attach `pool.on("error", ...)`, or a server-dropped idle socket crashes Node with an unhandled `'error'` event.
+- **Timeouts:** Set `connectionTimeoutMillis` (the default waits forever), `statement_timeout`, and `idle_in_transaction_session_timeout`. Don't substitute `query_timeout` alone — it only rejects the JS promise while the query keeps running and holding locks on Postgres; set `query_timeout` slightly longer than `statement_timeout`.
+- **Lock waits:** Wrapping a query in `Promise.race([timeout, client.query(...)])` leaves it waiting and pins the connection (queuing any `ROLLBACK` behind it). Bound lock waits in SQL with `SET LOCAL lock_timeout`.
+- **TLS:** Never ship `ssl: { rejectUnauthorized: false }`, which disables certificate verification.
+- **Find:** `pool.query("BEGIN")`, `pool.connect()` without `finally`, pools without `on("error"`, and `rejectUnauthorized: false` outside local config.
+- **Clear:** `rejectUnauthorized: false` behind an opt-in setting for self-signed certificates that defaults to off.

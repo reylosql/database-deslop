@@ -2,26 +2,40 @@
 
 *Verified: 2026-12-11 (`@planetscale/database` 1.19 / 2.0; PlanetScale MySQL on Vitess)*
 
-Load this pack when the repository uses `@planetscale/database`, `@prisma/adapter-planetscale`, or a PlanetScale MySQL database. Load [../dialect/mysql.md](../dialect/mysql.md) with it.
+Deploy-request, foreign-key, and HTTP driver checks for PlanetScale MySQL on Vitess.
 
-## 1. Migrations through deploy requests (#13, #15)
+## Deploy-request migrations (#13, #15)
 
-Schema changes are made on a development branch (often with `prisma db push`) and reach production through a deploy request, which PlanetScale applies online. Because that flow is versioned, it isn't the push to production that #15 forbids.
+Load [dialect/mysql.md](../dialect/mysql.md) alongside this pack. On PlanetScale's branch workflow, schema changes go to a development branch (often via `prisma db push`) and reach production through online deploy requests:
 
-A repository on this workflow may have no migration files to read. Review the DDL in the deploy request and record its id from the PR, or note that the repository can't show it.
+- **Versioned deploys:** Applying `db push` to a dev branch and merging via deploy request is versioned and does not violate #15.
+- **Reviewing DDL:** Repositories on this flow may have no migration files; review the deploy request's DDL and record its id, or note that the repo doesn't expose it.
+- **SQL-only objects:** Custom `CHECK` constraints and generated columns added in deploy requests are not recreated by `db push` on dev or CI branches, so assert them in CI.
 
-Objects a Prisma schema can't express, such as `CHECK` constraints and generated columns, are written in the deploy request itself. Running `db push` against a dev or CI database won't recreate them, so assert them in CI.
+## Foreign keys and `relationMode` (#1, #5)
 
-## 2. Foreign keys and `relationMode` (#1, #5)
+Prisma setups on PlanetScale often set `relationMode = "prisma"`, which emits no database foreign keys — referential actions run only through Prisma Client deletes, so raw SQL or other clients can orphan rows. Report `relationMode = "prisma"` once at the datasource, require an index on every relation scalar, and check whether the database has PlanetScale's foreign-key support enabled before recommending SQL foreign keys.
 
-Prisma setups for PlanetScale often use `relationMode = "prisma"`, which emits no foreign keys. Referential actions then run only through Prisma client deletes; raw SQL or another client can orphan rows. Report `relationMode = "prisma"` once at the datasource and require an index on every relation scalar. Before recommending real foreign keys, check whether the database has PlanetScale's foreign-key support turned on.
+## HTTP driver (#7, #23)
 
-## 3. The HTTP driver (#7, #23)
+Each `execute()` call is its own HTTP request and transaction. Group related writes in `conn.transaction()`, and parse `DATETIME` strings as UTC explicitly:
 
-Each `execute()` call is its own request and its own transaction. Group writes that belong together in `conn.transaction(async (tx) => ...)`, which runs them over one session.
+```ts
+await conn.transaction(async (tx) => {
+  await tx.execute(
+    "UPDATE accounts SET balance = balance - ? WHERE id = ?",
+    [amt, id],
+  );
+  await tx.execute(
+    "INSERT INTO ledger (account_id, delta) VALUES (?, ?)",
+    [id, -amt],
+  );
+});
 
-The driver's default casts return strings for `INT64`, `UINT64`, `DECIMAL`, `DATETIME`, `DATE`, `TIMESTAMP`, and `TIME`. A `DATETIME` string carries no zone, so `new Date(value)` parses it as local time on any server that isn't running in UTC. Parse it as UTC explicitly. Money and 64-bit ids stay safe as strings until code calls `Number()` on them.
+// DATETIME strings carry no zone; parse as UTC explicitly
+const createdAt = new Date(row.created_at.replace(" ", "T") + "Z");
+```
 
-Temporary tables, `GET_LOCK()`, and other session features don't hold over the HTTP driver or Vitess. Use a row lock inside a transaction or a unique idempotency key instead.
-
-- **Find:** `connect(` and `new Client(` construction sites, a `cast` option overriding the defaults, `new Date(row.` on `DATETIME` columns, and sequential `execute()` calls that assume atomicity.
+- **Default casts:** By default, `@planetscale/database` returns strings for `INT64`, `UINT64`, `DECIMAL`, `DATETIME`, `DATE`, `TIMESTAMP`, and `TIME`. Money and 64-bit ids stay exact until code coerces them with `Number()`.
+- **No session state:** Temporary tables and `GET_LOCK()` do not persist across HTTP requests or Vitess. Use row locks inside a transaction or unique idempotency keys instead.
+- **Find:** `connect(` and `new Client(` sites, custom `cast` overrides, `new Date(row.` on `DATETIME` columns, and sequential `execute()` calls assuming atomicity.

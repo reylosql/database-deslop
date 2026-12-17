@@ -2,32 +2,36 @@
 
 *Verified: 2026-12-11 (`@supabase/supabase-js` 2.x over PostgREST; Postgres)*
 
-Load this pack when the repository uses `@supabase/supabase-js` or calls PostgREST directly. RLS policies for these clients are covered under [Supabase and PostgREST](../access-and-tenancy.md#supabase-and-postgrest).
+Transaction, RLS, decoding, and client-role checks for supabase-js and PostgREST.
 
-## 1. No interactive transactions (#23)
+## No interactive transactions (#23)
 
-Every `.from(...)` call is its own HTTP request and its own transaction, so a sequence of `await`s commits one write at a time:
+Every `.from(...)` call is its own HTTP request and transaction, so sequential `await`s commit independently:
 
 ```ts
-// The second insert can fail after the first has committed
+// The second insert can fail after the first has already committed
 await supabase.from("orders").insert(order);
 await supabase.from("order_items").insert(items);
 ```
 
-Put writes that belong together in a Postgres function and call it with `supabase.rpc(...)`, which runs in one transaction.
+Move multi-step writes into a Postgres function and call it with `supabase.rpc(...)`, which runs inside one transaction.
 
-## 2. Writes that succeed silently (#22, #24)
+## Silent write failures under RLS (#22, #24)
 
-The `.upsert()` helper runs `INSERT ... ON CONFLICT DO UPDATE`, so its conflict path needs an `UPDATE` policy and grant, or it fails with an RLS error. An `update` or `delete` whose target rows are hidden by RLS returns no error and changes nothing. Where that matters, request `{ count: "exact" }` or chain `.select()` and check the result.
+See [Supabase and PostgREST](../access-and-tenancy.md#supabase-and-postgrest) for full RLS policy rules; on the client side, check these PostgREST behaviors:
 
-## 3. Values and limits (#7, #34)
+- **Upsert grants:** Calling `.upsert()` executes `INSERT ... ON CONFLICT DO UPDATE`, so its conflict branch fails with an RLS error without an `UPDATE` policy and grant.
+- **Filtered writes:** An `update` or `delete` whose target rows are hidden by RLS returns no error and changes zero rows. Pass `{ count: "exact" }` or chain `.select()` and verify the result.
 
-Postgres `int8` and `numeric` values arrive as JSON numbers, which loses digits on 64-bit ids past `2^53` and high-precision decimals. Return them as text (`id::text` in a view or an RPC) where precision matters. A `timestamptz` value arrives as a string.
+## Values and limits (#7, #34)
 
-The project's max-rows setting (1,000 by default) caps every select. A list without `.range()` or `.limit()` returns a truncated page with no error.
+PostgREST returns JSON payloads with silent precision and row limits:
 
-## 4. Which client runs the query (#17)
+- **64-bit integers and decimals:** Postgres `int8` and `numeric` arrive as JSON numbers, losing precision past `2^53` and on high-precision decimals; cast them to text (`id::text`) in a view or RPC. (A `timestamptz` value arrives as a string.)
+- **Row cap:** The project's max-rows setting (1,000 by default) truncates any select without `.range()` or `.limit()` with no error.
 
-The anon or user client runs under RLS as `authenticated`. The service-role client bypasses RLS entirely. Because the service-role key skips those policies, every server path that uses it needs its own tenant scoping, and the key must never reach the browser.
+## Anon vs. service-role clients (#17)
 
-- **Find:** `createClient(` calls with `SUPABASE_SERVICE_ROLE_KEY`, and the routes that import them.
+The anon and user clients run under RLS as `authenticated`, whereas the service-role client bypasses RLS completely. Every server path using the service-role key must add explicit tenant filters, and the key must never reach the browser.
+
+- **Find:** `createClient(` calls using `SUPABASE_SERVICE_ROLE_KEY`, and every route that imports them.

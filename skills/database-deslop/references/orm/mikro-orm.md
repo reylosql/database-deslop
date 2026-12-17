@@ -1,34 +1,44 @@
 # MikroORM stack pack
 
-*Verified: 2026-12-12 (MikroORM 6.6, with 5.x differences noted; Postgres, MySQL, SQLite)*
+*Verified: 2026-12-12 (MikroORM 6.6, with 5.x differences noted; Postgres, MySQL, and SQLite)*
 
-Load this pack when the repository uses `@mikro-orm/core`.
+Configuration, entity manager, optimistic lock, and migration checks for MikroORM.
 
-## 1. Settings that change what queries mean (#19, #23, #36)
+## Query and flush settings (#19, #23, #36)
 
-Read the configuration before auditing the code, because several settings alter how queries and flushes behave:
+Read the ORM configuration first, because these settings change what queries and flushes do:
 
-- With `ignoreUndefinedInQuery: true`, MikroORM drops `undefined` filter keys at every depth across `find`, `count`, `nativeUpdate`, `nativeDelete`, and `qb.where`, so a missing id widens reads and writes. If a repository `delete` or `update` helper compiles the `WHERE` clause and attaches it only when non-empty, that write reaches the whole table.
-- Under `implicitTransactions: false`, a multi-statement `flush()` outside an explicit transaction isn't atomic.
-- The `loadStrategy` option controls how relations load. MikroORM 6.x defaults to `JOINED`, 5.x defaults to `SELECT_IN`, and `BALANCED` joins to-one relations while selecting to-many relations separately. Sibling to-many `populate`s under `JOINED` multiply rows (#37).
+- **`ignoreUndefinedInQuery: true`:** Drops `undefined` filter keys at every depth across `find`, `count`, `nativeUpdate`, `nativeDelete`, and `qb.where`. If an update or delete helper attaches `WHERE` only when filters remain, a missing scope mutates the whole table.
+- **`implicitTransactions: false`:** Makes multi-statement `flush()` calls outside an explicit transaction non-atomic.
+- **`loadStrategy`:** Defaults to `JOINED` in 6.x (and `SELECT_IN` in 5.x), which multiplies rows on sibling to-many `populate` calls (#37). Use `BALANCED` to join to-one relations while loading to-many relations separately.
 
-## 2. Entity managers (#23)
+## Entity managers (#23)
 
-MikroORM 5 and later refuse direct calls on the root `orm.em` unless `allowGlobalContext: true` is set. Use `RequestContext.create(orm.em, ...)` to give each request a forked `EntityManager`. In production, `allowGlobalContext: true` shares one identity map across concurrent requests, so tracked entities and flushes leak between them.
+Fork one `EntityManager` per request with `RequestContext.create()`, and route every transactional call through `txEm`:
 
-Inside `em.transactional(async (txEm) => ...)`, run all calls through `txEm` so they stay inside the transaction.
+```ts
+// Fork per request and pass txEm through transactional writes
+await RequestContext.create(orm.em, async () => {
+  await orm.em.transactional(async (txEm) => {
+    const order = await txEm.findOneOrFail(Order, id);
+    order.status = "paid";
+  });
+});
+```
 
-- **Find:** `allowGlobalContext: true`, the outer `em` inside an `em.transactional` callback, and `await em.flush()` inside a `for` loop, which makes one round trip and one partial commit per iteration.
-- **Clear:** Calls on `orm.em` on a request path wrapped by `RequestContext` middleware.
+MikroORM 5 and later refuse direct calls on the root `orm.em` unless `allowGlobalContext: true` is set. Enabling `allowGlobalContext: true` in production shares one identity map across concurrent requests, leaking tracked entities and flushes between them.
 
-## 3. Optimistic locks (#24)
+- **Find:** `allowGlobalContext: true`, the outer `em` inside an `em.transactional` callback, and `await em.flush()` inside a `for` loop (one round trip and partial commit per iteration).
+- **Clear:** Calls on `orm.em` inside a request path wrapped by `RequestContext` middleware.
 
-Neither `@Property({ version: true })` nor `concurrencyCheck: true` catches a stale client payload unless the update passes back the version the client saw. Check that version with `em.findOne(Entity, id, { lockMode: LockMode.OPTIMISTIC, lockVersion })`, or with a conditional `UPDATE ... WHERE version = ?`.
+## Optimistic locks (#24)
 
-## 4. Migrations (#12, #13, #15)
+Neither `@Property({ version: true })` nor `concurrencyCheck: true` catches a stale client payload unless the update checks the version the client actually read. Verify it with `em.findOne(Entity, id, { lockMode: LockMode.OPTIMISTIC, lockVersion })`, or with a conditional `UPDATE ... WHERE version = ?`.
 
-On a production boot path, `orm.schema.updateSchema()` alters the schema from entity definitions on every start.
+## Migrations (#12, #13, #15)
 
-MikroORM's migrator wraps all pending migrations in one transaction by default (`allOrNothing: true`), while `allOrNothing: false` uses one transaction per migration. A migration whose `isTransactional()` returns `false` runs on a separate connection outside the batch transaction. Ship a `CONCURRENTLY` migration alone in its release, or set `allOrNothing: false`. The migrator takes no lock, so two deploys starting together can both apply the same migrations.
+Check boot-time schema sync, migrator transactions, and entity constraints:
 
-Declare constraints in the entities where MikroORM supports them: `@Check(...)` for a `CHECK`, and `@Property({ generated: ... })` for a generated column. In a repository that forbids hand-written migrations, entities are the only route (#12).
+- **Boot-time sync:** Never run `orm.schema.updateSchema()` on a production startup path; it alters the live schema from entity definitions on every boot.
+- **Migrator transactions:** Defaults to one transaction around all pending migrations (`allOrNothing: true`), or one per file with `allOrNothing: false`. A migration returning `isTransactional(): false` runs on a separate connection outside the batch; ship `CONCURRENTLY` migrations alone or set `allOrNothing: false`. The migrator takes no lock, so concurrent deploys can collide.
+- **Entity constraints:** Use `@Check(...)` and `@Property({ generated: ... })` in entities when a repository forbids hand-written migrations (#12).

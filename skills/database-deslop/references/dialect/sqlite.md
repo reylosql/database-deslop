@@ -1,25 +1,24 @@
 # SQLite dialect pack
 
-*Verified: 2026-12-14 (SQLite 3.37 and later; `better-sqlite3`, `node:sqlite`, libSQL)*
+*Verified: 2026-12-14 (SQLite 3.37 and later; `better-sqlite3`, `node:sqlite`, and libSQL)*
 
-Load this pack when the repository runs on SQLite, D1 or libSQL. It holds the SQLite forms of rules whose core examples are Postgres.
+SQLite, D1, and libSQL equivalents for the core schema, migration, concurrency, and query rules.
 
-## 1. Modeling (#2, #3, #4, #10, #11)
+## Modeling (#2, #3, #4, #10, #11)
 
-SQLite's type affinity lets `'abc'` into an `INTEGER` column. Declare hand-written tables `STRICT` to enforce column types. Because `STRICT` allows only `INT`, `INTEGER`, `REAL`, `TEXT`, `BLOB`, and `ANY`, it refuses the `BOOLEAN`, `DATETIME`, `VARCHAR`, and `NUMERIC` types Prisma emits. Model a boolean as `INTEGER NOT NULL CHECK (active IN (0, 1))`.
+SQLite's loose defaults need explicit table options and normalization rules:
 
-Store instants as ISO-8601 UTC `TEXT`, or as epochs whose unit is in the column name (`*_s`, `*_ms`). Because `new Date(...)` expects milliseconds, seconds passed to `new Date(sec)` land in 1970.
-
-Partial indexes work as they do on Postgres (`WHERE archived_at IS NULL`).
-
-Without ICU, which `better-sqlite3`, `node:sqlite`, and D1 all lack, `lower()`, `upper()`, `LIKE`, and `COLLATE NOCASE` fold only A to Z. Comparing JavaScript's `toLowerCase()` against SQLite's `lower()` disagrees on `É`, `Ü`, and Cyrillic, so lookups miss and case-insensitive unique indexes admit near-duplicates. Normalize text in one place, either in JavaScript before the write or in SQL, but not both.
+- **`STRICT` tables and booleans:** Type affinity lets `'abc'` into an `INTEGER` column. Declare hand-written tables `STRICT` (`INT`, `INTEGER`, `REAL`, `TEXT`, `BLOB`, and `ANY` only — incompatible with Prisma's `BOOLEAN`, `DATETIME`, `VARCHAR`, and `NUMERIC`). Model booleans as `INTEGER NOT NULL CHECK (active IN (0, 1))`.
+- **Instants:** Store ISO-8601 UTC `TEXT`, or integer epochs with the unit in the column name (`*_s`, `*_ms`) so seconds aren't passed to `new Date()` and shifted to 1970.
+- **Partial indexes:** Work as on Postgres (`WHERE archived_at IS NULL`).
+- **Case folding:** Without ICU (absent in `better-sqlite3`, `node:sqlite`, and D1), `lower()`, `upper()`, `LIKE`, and `COLLATE NOCASE` fold only A–Z and disagree with JS `toLowerCase()` on accented or Cyrillic text. Normalize in one place only.
 
 ### JSON variants
 
-In SQLite JSON expressions, a missing key reads as `NULL`, and a `CHECK` that evaluates to `NULL` passes, so a variant `CHECK` must be null-safe. Refusing arbitrary extra keys requires a trigger or validation where the data enters. A `CHECK` constraint can still require each variant's keys and reject the other variants' keys:
+Missing keys in SQLite JSON expressions evaluate to `NULL`, which lets a `CHECK` pass. Write null-safe checks that require each variant's keys and reject other variants' keys (forbidding arbitrary extra keys requires a trigger or app-layer validation):
 
 ```sql
--- SQLite: null-safe required-fields + cross-variant exclusion check
+-- SQLite: null-safe required fields and cross-variant exclusion
 create table notifications (
   id integer primary key,
   user_id integer not null references users (id),
@@ -44,12 +43,12 @@ create table notifications (
 ) strict;
 ```
 
-### `updated_at` triggers
+### Triggers for `updated_at`
 
-Don't guard an `AFTER UPDATE` trigger with `WHEN new.updated_at = old.updated_at`. A full-row save that sends a stale `updated_at` skips the trigger and moves `updated_at` backwards; with `PRAGMA recursive_triggers = ON`, quick updates within the same millisecond also fail with `triggers nested too deep`. Name the columns that should touch `updated_at` in `AFTER UPDATE OF ...`, so the trigger's own update cannot fire it again:
+Avoid guarding an `AFTER UPDATE` trigger with `WHEN new.updated_at = old.updated_at`: stale full-row saves move the timestamp backwards, and same-millisecond writes under recursive triggers fail with a nesting error. List the domain columns in `AFTER UPDATE OF ...` so the trigger can't refire itself:
 
 ```sql
--- SQLite: fires only for the listed columns, so its own UPDATE can't fire it again
+-- Fires only for listed columns, never on its own UPDATE
 create trigger users_set_updated_at
   after update of email, name on users
   for each row
@@ -60,35 +59,36 @@ begin
 end;
 ```
 
-## 2. Migrations (#13)
+## Migrations (#13)
 
-Changing a column's type, adding `STRICT`, or changing a constraint usually means rebuilding the table: create the new table, copy the rows, drop the old table, and rename the new one. Leaving `foreign_keys` on during the drop fires `ON DELETE CASCADE` on child rows, and `PRAGMA foreign_key_check` cannot see rows that are already gone. Because `PRAGMA foreign_keys = OFF` does nothing inside an open transaction, set it before `BEGIN`. Recreate every index, trigger, and view tied to the table, then run `PRAGMA foreign_key_check` before committing and roll back if it returns any rows.
+Altering column types, adding `STRICT`, or modifying constraints usually requires rebuilding the table:
 
-When the migration runner opens the transaction itself, as Drizzle and batch runners do, set `PRAGMA foreign_keys = OFF` on the runner's connection before it starts rather than in the migration file, where the transaction is already open.
+1. Run `PRAGMA foreign_keys = OFF` **before** `BEGIN` — it does nothing inside an open transaction, and leaving it on fires `ON DELETE CASCADE` when dropping the old table (if the runner opens the transaction, like Drizzle, set it on the runner connection beforehand).
+2. Create the new table, copy the rows, drop the old table, and rename the new one.
+3. Recreate every index, trigger, and view tied to the table.
+4. Run `PRAGMA foreign_key_check` before committing and roll back if it returns any rows.
 
-## 3. Transactions and connections (#23, #24, #27, #31)
+## Transactions and connections (#23, #24, #27, #31)
 
-Under `WAL`, a deferred `BEGIN` that reads first and writes later fails with `SQLITE_BUSY` at the write if another connection committed a write in between, and `busy_timeout` doesn't retry it. Start any transaction that writes with `BEGIN IMMEDIATE`, or use `db.transaction(fn).immediate()` in `better-sqlite3`.
+Account for SQLite's single-writer locking and connection-scoped pragmas:
 
-Transactions in `better-sqlite3` and `node:sqlite` are synchronous. Passing an `async` callback lets writes after the first `await` run outside the transaction.
+- **`BEGIN IMMEDIATE`:** Under `WAL`, a deferred `BEGIN` that reads before writing fails immediately with `SQLITE_BUSY` if another writer committed meanwhile (`busy_timeout` does not retry it). Start write transactions with `BEGIN IMMEDIATE` (or `.immediate()` in `better-sqlite3`).
+- **Synchronous callbacks:** Transactions in `better-sqlite3` and `node:sqlite` are synchronous; an `async` callback leaves writes after the first `await` running outside the transaction.
+- **Avoid `INSERT OR REPLACE`:** It deletes the conflicting row first (firing `ON DELETE CASCADE`, resetting omitted columns, and hiding unique violations from retry loops). Use plain `INSERT` or `INSERT ... ON CONFLICT DO UPDATE`.
+- **File vs. connection pragmas:** SQLite stores `journal_mode = WAL` in the database file; `foreign_keys` and `busy_timeout` are per connection (`better-sqlite3` 13+ and `node:sqlite` enable `foreign_keys = 1` automatically).
+- **Hosted SQLite:** D1 has no interactive transactions (use `batch()`); libSQL supports HTTP transactions but prefers `batch([...], "write")` when no JS logic sits between statements.
+- **Job queues:** Claim atomically with `UPDATE jobs SET status = 'processing', claimed_at = ? WHERE status = 'pending' AND id IN (...) RETURNING`, fence completions and stale-lease resets on `(id, status, claimed_at)`, and never key a lease on a column an `ON DELETE SET NULL` foreign key can clear.
 
-Avoid `INSERT OR REPLACE`, which deletes the conflicting row and then inserts a new one. That delete fires `ON DELETE CASCADE` on the old row's children and resets every column omitted from the statement. Because it resolves a conflict on any unique index by deleting the other row, a check-then-insert that retries on a unique violation never sees one, and a concurrent writer's row disappears. Use a plain `INSERT` or `INSERT ... ON CONFLICT DO UPDATE` instead.
+## Queries (#32)
 
-SQLite stores `journal_mode = WAL` in the database file, whereas `foreign_keys` and `busy_timeout` are set per connection. Both `better-sqlite3` 13 and later and `node:sqlite` open connections with `foreign_keys = 1`.
+Key SQLite query differences:
 
-D1 has no interactive transactions, so use `batch()`. Over HTTP, libSQL supports interactive transactions, but each holds a stream open on the server across round trips. Prefer a single `batch([...], "write")` when no JavaScript decision sits between the statements.
+- Write null-safe inequality as `status IS NOT 'archived'`.
+- Aggregating a `LEFT JOIN` with `json_group_array(json_object(...))` returns `[{"id":null}]` when a parent has no children; add `FILTER (WHERE p.id IS NOT NULL)` or move it into a correlated subquery.
 
-With a single writer, `UPDATE jobs SET status = 'processing', claimed_at = ? WHERE status = 'pending' AND id IN (...) RETURNING` claims jobs atomically. Fence every later write and stale-lease reset on the same predicate (`WHERE id = ? AND status = 'processing' AND claimed_at = ?`). Never key a lease on a column a foreign-key action can set to `NULL`, because the action can clear the column out from under the lease.
+## Diagnostics
 
-## 4. Queries (#32)
-
-The null-safe inequality is `status IS NOT 'archived'`.
-
-Aggregating a `LEFT JOIN` with `json_group_array(json_object(...))` returns `[{"id":null}]` for a parent with no children. Filter the aggregate with `FILTER (WHERE p.id IS NOT NULL)` or move it into a correlated subquery.
-
-## 5. Diagnostics
-
-These read-only statements inspect a query plan, check the stored `journal_mode`, and look for orphaned foreign keys:
+Run these read-only commands to inspect a query plan, journal mode, and foreign-key integrity:
 
 ```sql
 explain query plan <select_query>;
@@ -96,4 +96,4 @@ pragma journal_mode;
 pragma foreign_key_check;
 ```
 
-On a fresh CLI connection, `PRAGMA foreign_keys` and `PRAGMA busy_timeout` read `0` whatever the application sets, so check those in the application's connection code instead.
+On a fresh CLI session, `PRAGMA foreign_keys` and `PRAGMA busy_timeout` report `0` regardless of what the app configures, so verify those in the app's connection setup.

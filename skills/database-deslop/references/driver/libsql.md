@@ -2,22 +2,40 @@
 
 *Verified: 2026-12-12 (`@libsql/client` 0.18, Turso and libSQL)*
 
-Load this pack when the repository uses `@libsql/client`.
+Batch, local pooling, and integer precision checks for libSQL and Turso.
 
-## 1. Transactions and batches (#23, #24, #27)
+## Transactions and batches (#23, #24, #27)
 
-By default, `batch()` runs in `"deferred"` mode. For a batch that writes, pass `"write"` so it takes the write lock up front. Interactive transactions work over HTTP too with `client.transaction("write")` on a `libsql://` or `https://` URL, but each one holds a stream open on the server across round trips. If it sits idle too long or a serverless function is interrupted, the transaction fails. Prefer a single `batch([...], "write")` when no JavaScript decision sits between the statements, and keep external calls out of transactions.
+Pass `"write"` explicitly to `batch()` for writes so the transaction takes its write lock up front rather than running in the default `"deferred"` mode:
 
-An `INSERT OR REPLACE` deletes the conflicting row and inserts a new one. Any retry waiting for a unique violation never sees one, and the old row's cascading children are deleted ([dialect/sqlite.md](../dialect/sqlite.md)).
+```ts
+await client.batch(
+  [
+    {
+      sql: "update accounts set balance = balance - ? where id = ?",
+      args: [amt, id],
+    },
+    {
+      sql: "insert into ledger (account_id, delta) values (?, ?)",
+      args: [id, -amt],
+    },
+  ],
+  "write",
+);
+```
 
-## 2. The local client is a pool (#31)
+- **HTTP transactions:** Calling `client.transaction("write")` works over `libsql://` and `https://`, but holds a server stream open across round trips and fails if idle or interrupted in serverless runtimes. Prefer one `batch([...], "write")` when no JS decision sits between statements, and keep external calls out of transactions.
+- **Conflict writes:** Avoid `INSERT OR REPLACE`, which deletes the conflicting row first, firing `ON DELETE CASCADE` and suppressing unique-violation errors ([dialect/sqlite.md](../dialect/sqlite.md)).
 
-In 0.18, a client on a local file opens a pool of up to `concurrency` connections (20 by default). Each `:memory:` database or embedded replica gets a single connection instead, so any call made while a transaction is open on it fails with `TRANSACTION_ACTIVE`.
+## Local connection pooling (#31)
 
-Sending a `PRAGMA` with `execute()` reaches only one pooled connection. Set `timeout` and other connection options in the client's configuration, or apply them on every connection. Because a local file and a remote server are configured separately, check that foreign keys are enforced by running `PRAGMA foreign_keys` against the database the application actually connects to.
+In 0.18, local file URLs and in-memory or replica URLs manage connections differently:
 
-## 3. 64-bit integers (#7)
+- **Pool vs. single connection:** A local file client opens a pool of up to `concurrency` connections (20 by default), whereas `:memory:` databases and embedded replicas use one connection and fail with `TRANSACTION_ACTIVE` on concurrent calls during an open transaction.
+- **Per-connection pragmas:** Calling `execute("PRAGMA ...")` hits only one pooled connection. Pass `timeout` and connection options in client config instead, and verify `PRAGMA foreign_keys` against the actual target (local file and remote server configs differ).
 
-Under the default `intMode: "number"`, reading an integer outside `±(2^53 - 1)` throws a `RangeError` on both local and remote databases. Set `intMode: "bigint"` or `"string"` wherever such values are stored.
+## 64-bit integers (#7)
 
-- **Find:** `batch(` with no mode on writes, `execute("PRAGMA`, and `intMode` in the client options.
+Under the default `intMode: "number"`, reading an integer outside `±(2^53 - 1)` throws `RangeError` on both local and remote databases. Set `intMode: "bigint"` or `"string"` wherever 64-bit integers are stored.
+
+- **Find:** `batch(` with no mode on writes, `execute("PRAGMA`, and `intMode` in client options.

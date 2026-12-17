@@ -345,7 +345,7 @@ export function HighlightedLines({ lines }: { lines: CodeLine[] }) {
         {lines.map((line, i) => (
           <span className="ds-code-line" key={i}>
             {line.length === 0
-              ? '\n'
+              ? null
               : line.map(([text, light, dark], j) => (
                   <span
                     key={j}

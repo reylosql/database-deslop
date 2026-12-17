@@ -250,14 +250,14 @@ export const DESLOP_PACKS: readonly DeslopPackMeta[] = [
     label: 'MySQL',
     group: 'dialect',
     file: 'dialect/mysql.md',
-    scope: 'MySQL 8.0.16+ / 8.4 — dialect forms of core rules',
+    scope: 'MySQL 8 and 8.4 dialect equivalents',
   },
   {
     slug: 'sqlite',
     label: 'SQLite',
     group: 'dialect',
     file: 'dialect/sqlite.md',
-    scope: 'SQLite 3.37+ / 3.38+ — SQLite, D1, and libSQL',
+    scope: 'SQLite, D1, and libSQL dialect equivalents',
   },
   // Runtimes (1)
   {
@@ -313,7 +313,7 @@ export const DESLOP_INSTALL_TABS: InstallTab[] = [
     id: 'skills',
     label: 'npx skills',
     command: 'npx skills add reylosql/database-deslop',
-    note: 'Installs the skill + all 6 core guides and 19 stack packs via the Skills CLI.',
+    note: 'Installs the skill, all 6 core guides, and all 19 stack packs via the Skills CLI.',
   },
   {
     id: 'claude',
@@ -325,21 +325,21 @@ export const DESLOP_INSTALL_TABS: InstallTab[] = [
     id: 'degit',
     label: 'degit',
     command: 'npx degit reylosql/database-deslop/skills/database-deslop .agents/skills/database-deslop',
-    note: 'Copies the pure-Markdown skill directory straight into your repository.',
+    note: 'Copies the Markdown skill folder directly into your repository.',
   },
   {
     id: 'curl',
     label: 'curl',
     command: `curl -fsSL ${SITE_URL}/index.md`,
-    note: 'Fetches the self-contained rulebook directly as text/markdown.',
+    note: 'Fetches the rulebook directly as text/markdown.',
   },
 ];
 
 export const DESLOP_USAGE_PROMPTS = `# PR or branch diff review
-Audit the schema, migrations, and queries in this branch diff with database-deslop.
+Audit the schema, migrations, and queries in this diff with database-deslop.
 
 # Full codebase audit
-Audit this codebase's database layer with database-deslop and prioritize confirmed defects.
+Audit our database layer with database-deslop and rank confirmed defects.
 
 # Schema design
-Design the billing and webhook tables with database-deslop, including accept and reject SQL fixtures.`;
+Design billing and webhook tables with database-deslop and SQL fixtures.`;

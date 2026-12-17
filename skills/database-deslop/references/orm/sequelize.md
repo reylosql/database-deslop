@@ -1,35 +1,44 @@
 # Sequelize stack pack
 
-*Verified: 2026-12-12 (Sequelize 6.37, `sequelize-typescript` 2; Postgres, MySQL, SQLite)*
+*Verified: 2026-12-12 (Sequelize 6.37 and `sequelize-typescript` 2; Postgres, MySQL, and SQLite)*
 
-Load this pack when the repository uses `sequelize`.
+Transaction, raw SQL, relation loading, migration, and decoding checks for Sequelize.
 
-## 1. Transactions and retries (#23, #28)
+## Transactions and retries (#23, #28)
 
-Check the Sequelize setup for `Sequelize.useCLS(namespace)` before flagging transaction calls. Without CLS, every query inside `sequelize.transaction(async (t) => ...)` must pass `{ transaction: t }`, or it runs on another connection outside the transaction. With CLS enabled, the managed callback form propagates `t` automatically. An unmanaged `const t = await sequelize.transaction()` does not, and any async flow that loses the CLS context drops it too.
+Check whether `Sequelize.useCLS(namespace)` is configured before auditing transaction calls:
 
-Sequelize's global `retry` option retries a single statement, even inside a transaction. On Postgres, the failed statement has already aborted the transaction, so subsequent retries on that connection fail with `25P02`. Retry whole transactions on `40P01` and `40001`, and keep statement retries for autocommit.
+- **Transaction propagation:** Without CLS, every query inside `sequelize.transaction(async (t) => ...)` must pass `{ transaction: t }` or it runs outside the transaction. With CLS, managed callbacks propagate `t` automatically, whereas unmanaged `const t = await sequelize.transaction()` calls and async flows that drop CLS context do not.
+- **Statement-level retries:** Sequelize's global `retry` option retries a single statement even inside an aborted Postgres transaction, causing every retry to fail with `25P02`. Retry whole transactions on `40P01` and `40001`, and keep statement retries for autocommit queries.
+- **Find:** `sequelize.transaction(` callbacks missing `transaction:`, unmanaged transactions under CLS, and global `retry:` options.
 
-- **Find:** `sequelize.transaction(` callbacks whose queries pass no `transaction:`, unmanaged transactions under CLS, and `retry:` in the Sequelize options.
+## Raw SQL, `findOrCreate`, and includes (#20, #27, #37)
 
-## 2. Raw SQL, `findOrCreate` and includes (#20, #27, #37)
+Avoid string interpolation, unconstrained upserts, and joined sibling collections:
 
-Both `sequelize.query("... " + input)` and `Sequelize.literal(input)` splice their input directly into the SQL. Use `replacements` or `bind` for values, and pick dynamic identifiers from a fixed list.
+```ts
+// Set separate: true on hasMany includes to avoid Cartesian joins
+const orders = await Order.findAll({
+  include: [
+    { model: OrderItem, separate: true },
+    { model: Shipment, separate: true },
+  ],
+});
+```
 
-In Sequelize, `findOrCreate` is safe under concurrency only when a `UNIQUE` constraint covers its `where:` columns, because it catches `UniqueConstraintError` and reads the row again. Without a `transaction` option or CLS, `findOrCreate` opens a separate transaction, which takes a second connection if called inside an outer transaction.
+- **Raw SQL:** Calls to `sequelize.query("... " + input)` and `Sequelize.literal(input)` splice input straight into SQL. Bind values with `replacements` or `bind`, and allowlist dynamic identifiers.
+- **`findOrCreate`:** Safe under concurrency only when a `UNIQUE` constraint covers its `where:` columns (it catches `UniqueConstraintError` and re-reads). Without `{ transaction }` or CLS, it opens its own transaction and takes a second connection if called inside an outer one.
 
-Passing `include: [{ model: OrderItem }, { model: Shipment }]` joins both to-many relations in one query and multiplies their rows. Set `separate: true` on each `hasMany` include to avoid that.
+## Migrations and rolling deploys (#13, #14, #15)
 
-## 3. Migrations and rolling deploys (#13, #14, #15)
+Keep `sequelize.sync({ alter: true })` and `sequelize.sync({ force: true })` strictly in test helpers; production deploys should run versioned migrations via `umzug` or `sequelize-cli`.
 
-Keep `sequelize.sync({ alter: true })` and `sequelize.sync({ force: true })` in test helpers only. Production should apply versioned migrations through `umzug` or `sequelize-cli`.
+- **Transactions and locks:** Neither `umzug` nor `sequelize-cli` wraps `up()` in a transaction or takes a migration lock. Wrap atomic DDL in `queryInterface.sequelize.transaction(...)`, run `CREATE INDEX CONCURRENTLY` outside it, and serialize concurrent deploys.
+- **Column drops:** Sequelize selects every mapped model attribute by name, so dropping a column in the same release that removes its attribute breaks rolling deploys. Remove the attribute one release first.
 
-Both `umzug` and `sequelize-cli` run `up()` without a transaction, so a migration is atomic only when it wraps its statements in `queryInterface.sequelize.transaction(...)`. That also means `CREATE INDEX CONCURRENTLY` works in any file without that wrapper. Neither tool takes a migration lock, so two deploys starting together can both run the same migration.
+## Decoding and JSON indexes (#7, #33)
 
-Because Sequelize names every model attribute in its queries, dropping a column in the same release that removes its attribute breaks queries from the previous release during a rolling deploy. Remove the attribute one release before dropping the column.
+Sequelize overrides `pg`'s parsers only for types it maps explicitly:
 
-## 4. Decoding (#7, #33)
-
-Sequelize registers custom `pg` parsers for the types it maps, returning `DATE` as a `'YYYY-MM-DD'` string and `NUMERIC` as a string. Unmapped types fall through to `pg-types`' global parsers, which return `int8` as a string and `timestamptz` as a `Date`. A global `pg.types.setTypeParser` affects any type Sequelize doesn't map.
-
-A nested JSON `where` compiles to `(col #>> '{a,b}')`, so index that expression instead of `col -> 'a'`.
+- **Type parsers:** Sequelize returns `DATE` and `NUMERIC` as strings, while unmapped types fall through to `pg-types` globals (`int8` as strings, `timestamptz` as `Date`). A global `pg.types.setTypeParser` still affects unmapped types.
+- **Nested JSON indexes:** A nested JSON `where` compiles to `(col #>> '{a,b}')`, so index that expression rather than `col -> 'a'`.

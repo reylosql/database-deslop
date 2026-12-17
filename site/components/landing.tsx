@@ -177,8 +177,8 @@ export function LandingPage({ categories, skillMarkdown, examples }: LandingPage
               </div>
 
               <p className="ds-section-intro">
-                Install as a skill for Claude Code, Codex, Cursor, or any agent that reads <code>SKILL.md</code> — or
-                curl the standalone memo directly.
+                Install as a skill for Claude Code, Codex, Cursor, or any agent that reads <code>SKILL.md</code>, or
+                fetch the rulebook directly.
               </p>
 
               <div className="ds-install-box">
@@ -286,8 +286,8 @@ export function LandingPage({ categories, skillMarkdown, examples }: LandingPage
               </div>
 
               <p className="ds-section-intro">
-                Each ORM, driver, dialect, and runtime pack lives on its own page and <code>.md</code> endpoint so agents load
-                only the checklists matching the repository’s dependencies.
+                Each ORM, driver, dialect, and runtime pack has its own page and <code>.md</code> endpoint, so agents
+                load only what the repository uses.
               </p>
 
               <div className="ds-dir" data-pack-directory="">

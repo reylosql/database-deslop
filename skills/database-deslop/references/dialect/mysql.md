@@ -2,15 +2,24 @@
 
 *Verified: 2026-12-14 (MySQL 8.0.16 and later, and 8.4)*
 
-Load this pack when the repository runs on MySQL. It holds the MySQL forms of rules whose core examples are Postgres.
+MySQL 8 and 8.4 equivalents for the core schema, migration, concurrency, and query rules.
 
-## 1. Modeling (#3, #4, #6, #10, #11)
+## Modeling (#3, #4, #6, #10, #11)
 
-MySQL's default collation, `utf8mb4_0900_ai_ci`, ignores case and accents, so `UNIQUE (token)` treats `'AbC123'` and `'abc123'` as the same value. Declare `COLLATE utf8mb4_0900_as_cs` or `utf8mb4_bin` on case-sensitive tokens and slugs.
+### Case-sensitive collation
+
+MySQL's default collation (`utf8mb4_0900_ai_ci`) ignores case and accents, so a unique index treats `'AbC123'` and `'abc123'` as equal. Declare a case-sensitive or binary collation on tokens and slugs:
+
+```sql
+create table api_tokens (
+  id bigint auto_increment primary key,
+  token varchar(64) collate utf8mb4_0900_as_cs not null unique
+);
+```
 
 ### Partial uniqueness
 
-MySQL has no partial indexes. Instead, project the key into a stored generated column that is `NULL` for inactive rows, since a `UNIQUE` index allows any number of `NULL`s:
+MySQL has no partial indexes. Project the key into a stored generated column that evaluates to `NULL` for inactive rows, since `UNIQUE` indexes allow multiple `NULL`s:
 
 ```sql
 -- MySQL 8+
@@ -18,16 +27,17 @@ create table payment_methods (
   id bigint auto_increment primary key,
   user_id bigint not null,
   is_default boolean not null default false,
-  default_user_id bigint generated always as (case when is_default then user_id end) stored,
+  default_user_id bigint
+    generated always as (case when is_default then user_id end) stored,
   unique key payment_methods_one_default_uidx (default_user_id)
 );
 ```
 
-For soft-deleted tables that need uniqueness only among active rows, use `active_email VARCHAR(255) GENERATED ALWAYS AS (CASE WHEN archived_at IS NULL THEN email END) STORED, UNIQUE (active_email)`.
+For soft-deleted tables, apply the same pattern to active emails (`active_email VARCHAR(255) GENERATED ALWAYS AS (CASE WHEN archived_at IS NULL THEN email END) STORED, UNIQUE (active_email)`).
 
 ### JSON Schema variants
 
-MySQL's `JSON_SCHEMA_VALID` `[MySQL 8.0.17+]` implements JSON Schema Draft 4, so write a variant's tag as `"enum": ["email"]` rather than `"const"`:
+MySQL's `JSON_SCHEMA_VALID` `[MySQL 8.0.17+]` implements JSON Schema Draft 4, so use `"enum": ["email"]` instead of `"const"`:
 
 ```sql
 create table notifications (
@@ -62,12 +72,15 @@ create table notifications (
 
 ### Exclusive-arc foreign keys
 
-MySQL rejects any foreign-key referential action that modifies a column read by a `CHECK` constraint. Attempting `ON DELETE SET NULL`, `ON DELETE SET DEFAULT`, `ON UPDATE CASCADE`, `ON UPDATE SET NULL`, or `ON UPDATE SET DEFAULT` fails with error `3823`. By contrast, `ON DELETE CASCADE` and `ON DELETE RESTRICT` are allowed.
+MySQL rejects any foreign-key action that modifies a column referenced in a `CHECK` constraint (error `3823`):
 
-Where `SET NULL` is needed, or many parent tables share the association, invert the design into a shared parent table such as `comment_threads`, or declare the exclusive-arc foreign keys with `ON DELETE RESTRICT` and update or delete the rows explicitly in a transaction:
+- **Rejected:** `ON DELETE SET NULL` or `SET DEFAULT`, and `ON UPDATE CASCADE`, `SET NULL`, or `SET DEFAULT`.
+- **Allowed:** `ON DELETE CASCADE` or `RESTRICT`, and `ON UPDATE RESTRICT` or `NO ACTION`.
+
+Where `SET NULL` is required, use a shared parent table such as `comment_threads`, or declare `ON DELETE RESTRICT` and update or delete rows in a transaction:
 
 ```sql
--- MySQL 8.0.16+: exclusive-arc FKs without cascading referential actions on CHECK columns
+-- MySQL 8.0.16+: exclusive-arc FKs without SET NULL on CHECK columns
 create table comments (
   id bigint auto_increment primary key,
   post_id bigint null,
@@ -81,47 +94,57 @@ create table comments (
 
 ### Types and triggers
 
-Store instants as UTC `DATETIME(6)` with `DEFAULT (UTC_TIMESTAMP(6))`; `TIMESTAMP` ends in 2038. A column declared `updated_at datetime(6) not null default current_timestamp(6) on update current_timestamp(6)` needs no trigger unless an ORM writes `updated_at` back on save. MySQL keeps whatever value the statement sends, so a stale one moves the column backwards ([modeling-and-primitives.md](../modeling-and-primitives.md#8-database-primitives-10)).
+Verify storage types, triggers, and server mode overrides:
 
-MySQL triggers don't fire for rows removed by `ON DELETE CASCADE`, so archive cascaded children explicitly in a transaction.
+- **Instants and `updated_at`:** Store instants as UTC `DATETIME(6)` with `DEFAULT (UTC_TIMESTAMP(6))` (`TIMESTAMP` ends in 2038). Using `ON UPDATE CURRENT_TIMESTAMP(6)` keeps any value an ORM writes back, so stale saves move it backwards ([modeling-and-primitives.md](../modeling-and-primitives.md#database-primitives-10)).
+- **Cascade triggers:** MySQL triggers don't fire on rows deleted by `ON DELETE CASCADE`; archive cascaded children explicitly inside the transaction.
+- **Unsafe overrides:** Check driver options and `information_schema` for `sql_mode=''` (turns invalid dates into `'0000-00-00'`), `utf8mb3` columns (reject 4-byte emoji), and `MyISAM` tables (ignore foreign keys and transactions).
 
-Check driver options and `information_schema` for overrides that undo MySQL 8's safe defaults: `sql_mode=''` turns invalid dates into `'0000-00-00'`, a `utf8mb3` column cannot store emoji or other 4-byte characters, and a MyISAM table ignores foreign keys and transactions.
+## Migrations (#13, #14)
 
-## 2. Migrations (#13, #14)
+MySQL executes `ALTER TABLE` under one of three algorithms:
 
-MySQL runs `ALTER TABLE` under the `INSTANT`, `INPLACE`, or `COPY` algorithm: `INSTANT` changes only metadata, `INPLACE` works inside the storage engine and usually lets writes continue, and `COPY` copies the table and blocks writes until it finishes. Appending a column with `ADD COLUMN` can use `ALGORITHM=INSTANT` from 8.0.12, while `ADD COLUMN` anywhere and `DROP COLUMN` support it from 8.0.29. Adding a foreign key to an existing table, changing a column's type or collation incompatibly, and removing an `ENUM` member still copy the table or block writes.
+| Algorithm | Behavior | Examples |
+| --- | --- | --- |
+| `INSTANT` | Metadata-only change | Appending a column (8.0.12+); `ADD COLUMN` anywhere and `DROP COLUMN` (8.0.29+) |
+| `INPLACE` | Storage-engine change; writes usually continue | Secondary indexes, many table metadata changes |
+| `COPY` | Rebuilds table and blocks writes | Adding a foreign key, incompatible type or collation changes, removing an `ENUM` member |
 
-Pin the algorithm on production statements, as in `ALTER TABLE orders ADD INDEX ..., ALGORITHM=INPLACE`, so MySQL fails instead of quietly falling back to `COPY`. Check migration helpers for a `COPY` default. Add `LOCK=NONE` only when no supported server is Galera-based. Percona XtraDB Cluster and MariaDB Galera refuse `LOCK=NONE` on every in-place `ALTER` (Ghost ran into this in TryGhost/Ghost#33689). Without a `LOCK` clause, MySQL takes the weakest lock the algorithm allows anyway. Never turn off `foreign_key_checks` just to get `INPLACE`, because doing so skips foreign-key validation.
-
-MySQL commits the open transaction before and after every DDL statement. If a migration fails on its second statement, the first remains applied for good, so keep risky DDL in its own migration file. Even one ORM column definition can compile to multiple `ALTER`s. For example, Knex emits separate `ALTER` statements for a column and its unique index or foreign key, each committing on its own. A rerun guard that checks only for the column then skips the index after a failure between them, so put those clauses in a single `ALTER`.
-
-MariaDB extensions such as `INSERT ... RETURNING`, `CREATE INDEX IF NOT EXISTS`, and `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` fail with error `1064` on MySQL 8.0 and 8.4.
-
-## 3. Concurrency (#24, #26)
-
-InnoDB defaults to `REPEATABLE READ` and locks more than people expect. An `UPDATE` or `DELETE` whose predicate has no index locks every row it scans along with the gaps between index entries. Both `SELECT ... FOR UPDATE` on rows that don't exist and `INSERT ... ON DUPLICATE KEY UPDATE` take gap locks too, and those often deadlock. Index the predicates of writes, retry the whole transaction on `1213`, and watch lock waits under concurrent load.
-
-A deadlock (`1213`) rolls back the whole transaction, whereas a lock-wait timeout (`1205`) rolls back only the statement unless `innodb_rollback_on_timeout` is on. Code that catches a deadlock inside a transaction and carries on runs every later statement in autocommit, outside its locks, and its `COMMIT` commits nothing. Rethrow database errors caught inside a transaction.
-
-Under `REPEATABLE READ`, running `SELECT COUNT(*)` after your own insert doesn't see another transaction's uncommitted insert, so inserting and then counting doesn't hold a cap. Lock the parent row first (`SELECT ... FROM workspaces WHERE id = ? FOR UPDATE`).
-
-Append to a JSON array column in SQL with `JSON_ARRAY_APPEND(COALESCE(col, JSON_ARRAY()), '$', CAST(? AS JSON))` rather than reading it, changing it in JavaScript, and writing it back.
-
-MySQL's `GET_LOCK()` is a session lock. Release it in `finally`, and don't rely on it behind a pooler that hands sessions between requests, because the lock stays tied to the session.
-
-## 4. Queries (#32, #34)
-
-MySQL differs from Postgres on several common query constructs:
-
-- Write null-safe inequality as `NOT (status <=> 'archived')`.
-- Because MySQL has no `FILTER` clause, write conditional counts with `COALESCE(SUM(cond), 0)`.
-- Don't rely on `JSON_ARRAYAGG(...)` preserving order, because MySQL doesn't guarantee it.
-- Use `max_execution_time` to cap `SELECT` duration.
-
-For keyset pagination, the row-value form `(created_at, id) < (?, ?)` walks the whole ordered index (`type: index`). Expand it into an `OR` so InnoDB uses a range scan (`type: range`):
+Pin the algorithm in production DDL so MySQL errors instead of falling back silently to `COPY`:
 
 ```sql
--- MySQL 8+: index range scan backed by (created_at desc, id desc)
+alter table orders
+  add index orders_customer_idx (customer_id),
+  algorithm=inplace;
+```
+
+- **Locks and FK checks:** Omit `LOCK=NONE` on Galera-based servers (Percona XtraDB Cluster and MariaDB Galera refuse `LOCK=NONE` on in-place `ALTER`s, and MySQL already takes the weakest lock the algorithm allows). Never disable `foreign_key_checks` just to get `INPLACE`, which skips validation.
+- **Implicit DDL commits:** MySQL commits before and after every DDL statement. Isolate risky DDL in its own file, and combine column + index/FK additions into one `ALTER` (Knex emits separate `ALTER`s, so a rerun guard checking only for the column skips an index after a partial failure).
+- **MariaDB syntax:** Extensions like `INSERT ... RETURNING`, `CREATE INDEX IF NOT EXISTS`, and `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` fail with error `1064` on MySQL 8.0 and 8.4.
+
+## Concurrency (#24, #26)
+
+InnoDB defaults to `REPEATABLE READ`, where gap locks and snapshot visibility behave differently from Postgres:
+
+- **Gap locks and deadlocks:** Unindexed `UPDATE`/`DELETE` predicates, `SELECT ... FOR UPDATE` on missing rows, and `INSERT ... ON DUPLICATE KEY UPDATE` take gap locks that deadlock often. Index write predicates and retry whole transactions on `1213`.
+- **Error rollback scope:** Deadlock (`1213`) rolls back the entire transaction, while lock-wait timeout (`1205`) rolls back only the statement unless `innodb_rollback_on_timeout` is enabled. Catching `1213` and continuing runs later statements in autocommit — always rethrow inside transactions.
+- **Count caps:** Under `REPEATABLE READ`, `SELECT COUNT(*)` after your own insert misses another transaction's uncommitted insert. Lock the parent row first (`SELECT ... FROM workspaces WHERE id = ? FOR UPDATE`).
+- **JSON arrays:** Append atomically in SQL with `JSON_ARRAY_APPEND(COALESCE(col, JSON_ARRAY()), '$', CAST(? AS JSON))` instead of reading and rewriting in JS.
+- **Advisory locks:** MySQL's `GET_LOCK()` is session-scoped; release it in `finally` and don't use it behind a transaction pooler.
+
+## Queries (#32, #34)
+
+Key MySQL query differences:
+
+- Write null-safe inequality as `NOT (status <=> 'archived')`.
+- Replace Postgres `FILTER` clauses with `COALESCE(SUM(cond), 0)`.
+- Don't depend on `JSON_ARRAYAGG(...)` element order; MySQL doesn't guarantee it.
+- Cap `SELECT` runtime with `max_execution_time`.
+
+For keyset pagination, row-value comparisons like `(created_at, id) < (?, ?)` scan the entire ordered index (`type: index`). Expand them into an `OR` so InnoDB uses a range scan (`type: range`):
+
+```sql
+-- MySQL 8+: range scan over (created_at desc, id desc)
 select id, title, created_at
 from posts
 where created_at < ?
@@ -130,9 +153,9 @@ order by created_at desc, id desc
 limit 20;
 ```
 
-## 5. Diagnostics
+## Diagnostics
 
-These read-only queries inspect a `SELECT` plan, the session mode and client character set, and any tables or columns not using `InnoDB` and `utf8mb4`, which can differ from the database's defaults:
+Run these read-only queries to inspect a plan, session settings, and any non-`InnoDB` or non-`utf8mb4` tables and columns:
 
 ```sql
 explain <select_query>;

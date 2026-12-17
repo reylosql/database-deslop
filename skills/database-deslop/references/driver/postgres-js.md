@@ -2,28 +2,43 @@
 
 *Verified: 2026-12-14 (`postgres` 3.x and 4.2)*
 
-Load this pack when the repository uses `postgres` (`postgres.js`).
+Raw SQL, decoding, and pooler checks for postgres.js.
 
-## 1. Raw SQL and transactions (#20, #23)
+## Raw SQL and transactions (#20, #23)
 
-A tagged template like `` sql`select * from tasks where id = ${id}` `` binds its values as parameters. Calling `sql.unsafe(...)` puts its input directly into the SQL. Trace what reaches it.
+Tagged templates bind values as parameters, while `sql.unsafe(...)` splices text directly into SQL. Inside `sql.begin()`, route every query through `tx`, and release reserved connections in `finally`:
 
-Inside `await sql.begin(async (tx) => ...)`, run every query through `tx` rather than the outer `sql`, because calls on `sql` execute outside the transaction. When you call `sql.reserve()` to pin one connection for session state, release it in `finally`.
+```ts
+await sql.begin(async (tx) => {
+  await tx`insert into orders (total_cents) values (${total})`;
+  // Bad: sql`...` here runs outside the transaction
+});
 
-- **Find:** `sql.unsafe(` with an interpolated string, and the outer `sql` used inside a `sql.begin` callback.
+const reserved = await sql.reserve();
+try {
+  await reserved`set statement_timeout = '5s'`;
+  await reserved`select * from tasks where id = ${id}`;
+} finally {
+  await reserved`reset statement_timeout`.catch(() => {});
+  reserved.release();
+}
+```
 
-## 2. Decoding (#7)
+- **Find:** `sql.unsafe(` with an interpolated string, and the outer `sql` handle inside a `sql.begin` callback.
 
-Like `pg`, `postgres.js` returns `int8` and `numeric` as strings unless custom `types` are registered. It parses a zoneless `timestamp` (OID 1114) in the process's time zone, while Drizzle on top of it parses the same column as UTC. The two can disagree.
+## Decoding (#7)
 
-Setting `fetch_types: false` skips the type lookup at connect, which some poolers require. With the lookup skipped, array parameters and results lose their element types. For example, a single array parameter in `where id = any(${ids})` can fail with `22P02`. Cast the parameter in SQL (`${ids}::bigint[]`) or keep `fetch_types` on.
+Decoding behaviors to verify when reading raw `postgres.js` results:
 
-## 3. Connections and poolers (#31)
+- **64-bit integers and decimals:** Like `pg`, `postgres.js` returns `int8` and `numeric` as strings unless custom `types` are registered.
+- **Zoneless timestamps:** Raw `postgres.js` parses `timestamp` (OID 1114) in the process's local time zone, while Drizzle parses it as UTC, so raw and ORM reads can disagree.
+- **Disabled type fetches:** Setting `fetch_types: false` skips the startup type lookup (sometimes needed behind poolers), which strips array element types. An array parameter like `where id = any(${ids})` can then fail with `22P02` unless cast explicitly (`${ids}::bigint[]`).
 
-Prepared statements are enabled by default in `postgres.js` (`prepare: true`). Behind PgBouncer in transaction mode without prepared-statement support, set `prepare: false`. Cloudflare Hyperdrive supports named prepared statements, so it needs no such setting ([runtime/runtimes.md](../runtime/runtimes.md)).
+## Connections and poolers (#31)
 
-Passing server settings through `postgres(url, { connection: { TimeZone: "UTC", statement_timeout: 10000, idle_in_transaction_session_timeout: 30000 } })` sends them as startup parameters. PgBouncer refuses startup parameters it doesn't recognize unless `ignore_startup_parameters` lists them. In that setup, set them per transaction with `SET LOCAL` instead.
+Match prepared statements and startup parameters to the pooler in front of Postgres:
 
-Configure `idle_timeout` and `max_lifetime` so connections are replaced after a failover.
-
-- **Clear:** A missing `prepare: false` on Hyperdrive.
+- **Prepared statements:** Enabled by default (`prepare: true`). Set `prepare: false` behind PgBouncer in transaction mode without prepared-statement support. Cloudflare Hyperdrive supports named prepared statements natively ([runtime/runtimes.md](../runtime/runtimes.md)).
+- **Startup settings:** Passing `connection: { TimeZone: "UTC", statement_timeout: 10000, idle_in_transaction_session_timeout: 30000 }` sends startup parameters that PgBouncer rejects unless listed in `ignore_startup_parameters`. Use `SET LOCAL` per transaction there instead.
+- **Failover recycling:** Configure `idle_timeout` and `max_lifetime` so connections cycle after failovers.
+- **Clear:** Omitting `prepare: false` on Hyperdrive.

@@ -4,6 +4,7 @@ import { Fragment, type CSSProperties, type ReactNode, useEffect, useState } fro
 import { flushSync } from 'react-dom';
 import { useTheme } from 'darjeeling/components';
 import { DESLOP_REPO_URL, type CodeLine } from '@/lib/content';
+import { LOGO_PATH, LOGO_VIEWBOX } from '@/lib/logo';
 
 export async function copyText(text: string): Promise<void> {
   try {
@@ -245,6 +246,15 @@ export function ExternalArrow({ className }: { className?: string }) {
       aria-hidden="true"
     >
       <path d="M5.5 4.5h6v6M11.5 4.5l-7 7" />
+    </svg>
+  );
+}
+
+/** The logo, in the red page.css gives `.ds-logo` for the light or dark theme. */
+export function Logo({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox={LOGO_VIEWBOX} fill="currentColor" aria-hidden="true">
+      <path d={LOGO_PATH} />
     </svg>
   );
 }

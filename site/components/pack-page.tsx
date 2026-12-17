@@ -20,6 +20,7 @@ import {
   ExternalArrow,
   HighlightedLines,
   RichText,
+  Logo,
   ThemeToggle,
 } from './shared';
 import './page.css';
@@ -164,6 +165,7 @@ export function PackPage({ data }: { data: ParsedPackPage }) {
         <div className="ds-bar-inner">
           <a className="ds-mark ds-mark-back" href="/">
             <BackArrow className="ds-back-icon" />
+            <Logo className="ds-logo" />
             <span>Database Deslop</span>
           </a>
           <div className="ds-bar-right">

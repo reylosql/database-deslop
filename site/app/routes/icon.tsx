@@ -1,19 +1,27 @@
-// The site's icons, drawn at build time from the repository's logo (assets/logo.png), so a new logo
-// redraws them: /favicon.ico (a PNG in an ICO, 48px, the logo alone), and the logo on the dark page's
-// ground for a home screen, which fills a transparent icon with its own colour: /apple-icon.png
+// The site's icons, drawn at build time from the repository's logo, so a new logo redraws them:
+// /favicon.ico (a PNG in an ICO, 48px, assets/logo.svg alone), and assets/logo-dark.svg on the dark
+// page's ground for a home screen, which fills a transparent icon with its own colour: /apple-icon.png
 // (180px) and the manifest's /icon-192.png and /icon-512.png. One module for the four routes
 // (vite.config.ts), each telling it apart by its path. Drawn by @vercel/og's ImageResponse
 // (Satori), which Darjeeling's link previews use too.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import site from '@/docs.config';
+import { LOGO_PATH } from '@/lib/logo';
 
 /** A home screen's launcher masks an icon to a circle or squircle: the logo keeps inside its safe zone. */
 const HOME_SCREEN_SHARE = 0.66;
 
+/** One of the logo's files, refused when it no longer draws the path the site's header draws (lib/logo.ts). */
+function logoSvg(file: 'logo.svg' | 'logo-dark.svg'): string {
+  const svg = readFileSync(path.resolve(process.cwd(), '..', 'assets', file), 'utf8');
+  if (!svg.includes(`d="${LOGO_PATH}"`)) throw new Error(`assets/${file} no longer draws lib/logo.ts's LOGO_PATH: update one to match the other`);
+  return svg;
+}
+
 async function png(size: number, tile: boolean): Promise<Uint8Array<ArrayBuffer>> {
   const { ImageResponse } = await import('@vercel/og');
-  const logo = `data:image/png;base64,${readFileSync(path.resolve(process.cwd(), '..', 'assets', 'logo.png')).toString('base64')}`;
+  const logo = `data:image/svg+xml;base64,${Buffer.from(logoSvg(tile ? 'logo-dark.svg' : 'logo.svg')).toString('base64')}`;
   const inner = tile ? Math.round(size * HOME_SCREEN_SHARE) : size;
   const image = new ImageResponse(
     (

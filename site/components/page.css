@@ -52,6 +52,20 @@
   gap: 0.4375rem;
 }
 
+/* The logo beside the name, in the reds of assets/logo.svg and assets/logo-dark.svg. */
+.ds-logo {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  color: #c8281e;
+  /* Lifted 0.875px: centred by the box, its ink sat 0.88px below the 15px label's cap band (ink-align.mjs). */
+  translate: 0 -0.875px;
+}
+
+.dark .ds-logo {
+  color: #f05248;
+}
+
 .ds-back-icon {
   flex: none;
   width: 14px;

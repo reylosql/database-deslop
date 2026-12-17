@@ -22,6 +22,7 @@ import {
   HighlightedLines,
   RichText,
   RightArrow,
+  Logo,
   ThemeToggle,
 } from './shared';
 import './page.css';
@@ -104,7 +105,8 @@ export function LandingPage({ categories, skillMarkdown, examples }: LandingPage
       <header className="ds-bar">
         <div className="ds-bar-inner">
           <a className="ds-mark" href="/">
-            Database Deslop
+            <Logo className="ds-logo" />
+            <span>Database Deslop</span>
           </a>
           <div className="ds-bar-right">
             <a className="ds-bar-link" href={DESLOP_REPO_URL} rel="noreferrer noopener" target="_blank">

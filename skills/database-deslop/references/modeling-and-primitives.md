@@ -44,6 +44,8 @@ Common places where app-only invariants break:
 
 ## One fact in one place (#2)
 
+Storing derived values, paired flags, or mutable copies of parent columns creates silent drift whenever a query skips application code.
+
 ### Derived columns
 
 Hooks maintaining `total_cents` or `full_name` drift on bulk updates and console edits. Compute derived columns in SQL instead:
@@ -154,6 +156,8 @@ create unique index users_email_lower_uidx on users (lower(email));
 - **Clear:** Nullable columns where `NULL` means "not applicable", and email columns with `CHECK (email = lower(email))`.
 
 ## Polymorphism and owner columns (#4)
+
+Polymorphic rows lose referential integrity and type guarantees unless the schema constrains owners, variants, and foreign keys.
 
 ### One owner, exactly
 
@@ -326,6 +330,8 @@ create index user_roles_role_id_idx on user_roles (role_id);
 - **Clear:** Numbered columns modeling a fixed product cap on existing tables.
 
 ## Database primitives (#10)
+
+Native indexes, exclusion constraints, triggers, and SQL functions hold under concurrency and bulk writes where ORM hooks fail.
 
 ### Conditional uniqueness and non-overlapping ranges
 

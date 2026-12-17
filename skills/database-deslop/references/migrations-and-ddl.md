@@ -9,8 +9,9 @@ Valid SQL can still cause downtime if it holds a blocking lock or drops a column
 3. [Reviewing pending DDL (#13)](#reviewing-pending-ddl-13)
 4. [DDL on live Postgres tables (#14)](#ddl-on-live-postgres-tables-14)
 5. [Expand and contract (#14)](#expand-and-contract-14)
-6. [Versioned migrations (#15)](#versioned-migrations-15)
-7. [Testing against production's engine (#16)](#testing-against-productions-engine-16)
+6. [Backfills (#14)](#backfills-14)
+7. [Versioned migrations (#15)](#versioned-migrations-15)
+8. [Testing against production's engine (#16)](#testing-against-productions-engine-16)
 
 ## Custom SQL migrations (#12)
 
@@ -208,7 +209,7 @@ Handle enums and JSON checks with the same multi-release discipline:
 - **JSON Schema / `CHECK`:** Widen the constraint to accept old and new shapes, deploy readers for both, switch writers and backfill, then tighten the constraint last.
 - **Find:** Pending `DROP COLUMN`, `RENAME COLUMN`, or narrowing `ALTER ... TYPE` on columns the previous release still queries.
 
-### Backfills
+## Backfills (#14)
 
 Run every backfill in small committed batches outside DDL transactions, guarded against overwriting newer live writes (`WHERE new_col IS NULL`):
 

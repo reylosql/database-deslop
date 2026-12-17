@@ -6,7 +6,11 @@ SQLite, D1, and libSQL equivalents for the core schema, migration, concurrency, 
 
 ## Modeling (#2, #3, #4, #10, #11)
 
-SQLite's loose defaults need explicit table options and normalization rules:
+SQLite's permissive defaults need explicit table options, null-safe JSON checks, and column-scoped triggers.
+
+### Tables, types, and case folding
+
+Declare strict types, explicit instant units, and one normalization path:
 
 - **`STRICT` tables and booleans:** Type affinity lets `'abc'` into an `INTEGER` column. Declare hand-written tables `STRICT` (`INT`, `INTEGER`, `REAL`, `TEXT`, `BLOB`, and `ANY` only — incompatible with Prisma's `BOOLEAN`, `DATETIME`, `VARCHAR`, and `NUMERIC`). Model booleans as `INTEGER NOT NULL CHECK (active IN (0, 1))`.
 - **Instants:** Store ISO-8601 UTC `TEXT`, or integer epochs with the unit in the column name (`*_s`, `*_ms`) so seconds aren't passed to `new Date()` and shifted to 1970.

@@ -10,7 +10,8 @@ Application authorization holds only when queries carry the session's user or te
 4. [Raw SQL (#20)](#raw-sql-20)
 5. [Composite tenant foreign keys (#21)](#composite-tenant-foreign-keys-21)
 6. [Postgres RLS (#22)](#postgres-rls-22)
-7. [Schema per tenant](#schema-per-tenant)
+7. [Supabase and PostgREST](#supabase-and-postgrest)
+8. [Schema per tenant](#schema-per-tenant)
 
 ## By-id authorization (#17)
 
@@ -209,7 +210,7 @@ commit;
 
 - **Find:** `enable row level security`, `create policy`, `security definer`, and `set_config(` or `SET app.` in migrations and middleware.
 
-### Supabase and PostgREST
+## Supabase and PostgREST
 
 Under Supabase's Data API, check these PostgREST behaviors:
 

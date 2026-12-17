@@ -6,6 +6,8 @@ MySQL 8 and 8.4 equivalents for the core schema, migration, concurrency, and que
 
 ## Modeling (#3, #4, #6, #10, #11)
 
+MySQL 8 needs explicit collations, generated columns for partial uniqueness, and JSON Schema checks to match Postgres invariants.
+
 ### Case-sensitive collation
 
 MySQL's default collation (`utf8mb4_0900_ai_ci`) ignores case and accents, so a unique index treats `'AbC123'` and `'abc123'` as equal. Declare a case-sensitive or binary collation on tokens and slugs:

@@ -40,9 +40,7 @@ Unlike tagged templates, `sql.raw(input)` splices text straight into SQL; pick d
 - **Find:** `$type<`, `` sql<number> `` over `count(` or `sum(`, and `sql.raw(` with any non-literal argument.
 - **Clear:** Results wrapped in `Number(...)` or `.mapWith(Number)` where read.
 
-## Transactions and locks (#23, #24, #27)
-
-### Transaction handles and drivers
+## Transactions (#23)
 
 Run every query inside `db.transaction(async (tx) => ...)` through `tx`, and never swallow database errors without rethrowing or calling `tx.rollback()` (otherwise Drizzle commits prior statements):
 
@@ -50,7 +48,7 @@ Run every query inside `db.transaction(async (tx) => ...)` through `tx`, and nev
 - **HTTP drivers (`neon-http`, Cloudflare D1):** No interactive transactions exist; group atomic writes with `db.batch([...])`.
 - **SQLite write locks:** Pass `db.transaction(fn, { behavior: "immediate" })` whenever the callback reads before writing.
 
-### Row locks and upserts
+## Row locks and upserts (#24, #27)
 
 Use `.for("update")` on `tx` to lock rows, or `.for("update", { skipLocked: true })` for queues. Handle conflict returns explicitly:
 

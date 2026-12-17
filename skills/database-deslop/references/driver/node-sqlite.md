@@ -1,24 +1,32 @@
 # `node:sqlite` stack pack
 
-*Verified: 2026-12-12 (`node:sqlite` and `DatabaseSync`, Node 24 to 26)*
+*Verified: 2026-12-12 (`node:sqlite` and `DatabaseSync`, Node 24–26)*
 
 Timeout, integer precision, and transaction checks for Node's built-in SQLite module.
 
-## Defaults and 64-bit integers (#7, #31)
+## Busy timeouts (#31)
 
-Configure a busy timeout and `bigint` reads when opening `DatabaseSync`:
+Connections enable foreign keys by default, but `timeout` defaults to 0, so a second writer fails immediately with `SQLITE_BUSY`. Set a busy timeout when opening `DatabaseSync` (or run `PRAGMA busy_timeout`):
 
 ```ts
 import { DatabaseSync } from "node:sqlite";
 
+const db = new DatabaseSync("app.db", { timeout: 5000 });
+```
+
+## 64-bit integers (#7)
+
+Unlike better-sqlite3 (which rounds silently), node:sqlite throws `RangeError` on integers outside ±(2^53 - 1). Enable `readBigInts` on the database or per statement — including for `lastInsertRowid`, which otherwise rounds or throws after the write lands:
+
+```ts
 const db = new DatabaseSync("app.db", {
   timeout: 5000,
   readBigInts: true,
 });
+// Or per statement:
+const stmt = db.prepare("select id from events where id = ?");
+stmt.setReadBigInts(true);
 ```
-
-- **Busy timeout:** Connections enable `foreign_keys = 1` by default, but `timeout` defaults to `0`, so a second writer fails immediately with `SQLITE_BUSY`. Pass `timeout` or set `PRAGMA busy_timeout` on every connection.
-- **64-bit integers:** Unlike `better-sqlite3` (which rounds silently), `node:sqlite` throws `RangeError` on integers outside `±(2^53 - 1)`. Pass `readBigInts: true` on the database or call `stmt.setReadBigInts(true)` — including for `lastInsertRowid` from `run()`, which otherwise rounds or throws after the write has already landed.
 
 ## Transactions and raw SQL (#20, #23, #24)
 

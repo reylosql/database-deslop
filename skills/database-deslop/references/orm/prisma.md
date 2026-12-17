@@ -30,9 +30,7 @@ Prisma's unsafe raw methods interpolate input straight into SQL; use tagged temp
 | Interpolated `IN (...)` lists | `Prisma.join(ids)` |
 | Dynamic `ORDER BY` strings from requests | A fixed `Record<string, Prisma.Sql>` lookup |
 
-## Transactions and guarded writes (#23, #24, #27, #30)
-
-### Interactive transactions
+## Interactive transactions (#23, #30)
 
 Route every query inside `$transaction(async (tx) => ...)` through `tx`, and keep network calls (Stripe, email, HTTP APIs) outside the callback:
 
@@ -53,7 +51,7 @@ await sendReceiptEmail(order);
 
 Interactive transactions default to a 2-second connection wait (`maxWait`) and a 5-second execution limit (`timeout`), throwing `P2028` when exceeded.
 
-### Guarded writes and upserts
+## Guarded writes and upserts (#24, #27)
 
 Put state preconditions in the write itself instead of checking a flag read earlier in the handler:
 

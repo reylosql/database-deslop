@@ -248,6 +248,43 @@ function validate() {
     }
   }
 
+  // 4b. Heading hierarchy across all reference docs and stack packs:
+  // every reference doc needs >= 3 H2 sections, every H2 carries 0 or >= 3 H3s,
+  // and no H2 jumps straight into an H3 without intro text.
+  for (const ref of refFiles) {
+    const rel = path.relative(ROOT, ref);
+    const nonCode = stripCodeBlocks(fs.readFileSync(ref, "utf8"));
+    const h2s = [];
+    let curH2 = null;
+    let sawContentSinceH2 = false;
+    for (const { lineno, line } of nonCode) {
+      if (/^##\s+/.test(line)) {
+        curH2 = { lineno, text: line.trim(), h3s: 0 };
+        h2s.push(curH2);
+        sawContentSinceH2 = false;
+        continue;
+      }
+      if (/^###\s+/.test(line)) {
+        if (curH2) {
+          if (curH2.h3s === 0 && !sawContentSinceH2) {
+            errors.push(`${rel}:${lineno}: H2 '${curH2.text}' jumps straight to H3 with no intro prose`);
+          }
+          curH2.h3s += 1;
+        }
+        continue;
+      }
+      if (line.trim()) sawContentSinceH2 = true;
+    }
+    if (h2s.length < 3) {
+      errors.push(`${rel}: has only ${h2s.length} H2 section(s); restructure into at least 3`);
+    }
+    for (const h2 of h2s) {
+      if (h2.h3s > 0 && h2.h3s < 3) {
+        errors.push(`${rel}:${h2.lineno}: '${h2.text}' has only ${h2.h3s} H3 subsection(s); use 3+, promote to H2, or flatten`);
+      }
+    }
+  }
+
   // 5. Anti-promotion & Markdown hygiene across all Markdown files
   const promoRe = /\b(?:switch to|try|use|migrate to)\s+reylo\b|reylo\.dev/i;
   for (const p of mdFiles) {

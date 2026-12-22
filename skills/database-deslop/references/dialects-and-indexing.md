@@ -62,7 +62,7 @@ where price_cents > floor(10000 / 1.1)::bigint;
 ```
 
 - **Expression indexes:** When a query must wrap a column, match it with an expression index (`CREATE INDEX users_email_lower_idx ON users (lower(email))` for `WHERE lower(email) = lower($1)`).
-- **Cross-column `OR`:** A predicate like `WHERE author_id = $1 OR reviewer_id = $1` can fall back to a sequential scan; try rewriting as `UNION ALL` (deduplicating if a row can match both branches).
+- **`AND` vs. `OR`:** An `AND` predicate can seek when any term is indexed, whereas an `OR` needs an index for every branch. Without one, `WHERE author_id = $1 OR reviewer_id = $1` falls back to a scan. Index the missing branch first. If the plan still scans, try `UNION ALL`, deduplicating rows that match both branches.
 
 User input passed to `LIKE` treats `%` and `_` as wildcards unless escaped:
 
@@ -111,14 +111,33 @@ Serialize stream writers with `pg_advisory_xact_lock`, or read only below the ol
 
 ## Indexes (#35)
 
-Match index structure to the queries and deletes the table actually serves:
+Match index structure to the queries, joins, and parent writes the table actually serves.
 
-- **Foreign keys:** Postgres and SQLite do not index foreign-key columns automatically (InnoDB does). Index foreign keys used in joins or parent deletes unless the table is tiny.
+### Foreign-key indexes
+
+A parent `DELETE` or referenced-key `UPDATE` can scan every row of a referencing table even when the parent primary-key lookup is indexed. MySQL InnoDB creates foreign-key indexes automatically, while Postgres and SQLite do not:
+
+- **Covering key columns:** All child foreign-key columns must lead the index as named key columns in any order (so `(b, a)` covers `(a, b)`). Columns in `INCLUDE` and arbitrary expressions do not cover the lookup; don't add a second index when a valid leading index already exists.
+- **Partial indexes:** A partial index filtered by a single key column's `IS NOT NULL` check (`WHERE user_id IS NOT NULL`) covers foreign-key checks because `NULL` never matches a parent key. Narrower predicates such as `WHERE user_id IS NOT NULL AND active = 1` do not.
+- **Postgres operators, collations, and casts:** Verify the lookup's equality operator, index operator family and input type, and effective collation. A cross-type foreign key that casts the indexed side — such as a `bigint` child column referencing a `numeric` parent — still scans even with a `bigint` index, unlike compatible integer pairs.
+- **Partitions and constraint state:** On partitioned referencing tables, check every leaf partition; an index on each leaf suffices even without a parent index. Check `NOT VALID` foreign keys (they still enforce new writes), skip `NOT ENFORCED` `[PG18+]` keys, and account for disabled parent action triggers when replaying handwritten DDL.
+- **SQLite and libSQL:** SQLite checks parent comparison collation and affinity rather than column names alone ([dialect/sqlite.md](dialect/sqlite.md)).
+
+### Composite and specialized indexes
+
+Order composite keys and choose index methods for the access pattern:
+
 - **Composite B-tree order:** Put equality columns first and the range or sort column last; a range ends the seek, leaving trailing columns to filter. Use `INCLUDE (...)` `[PG11+]` for index-only scan columns that aren't part of the key.
 - **Specialized indexes:** Use `GIN (payload jsonb_path_ops)` for `@>` containment queries, `BRIN` for huge append-only time series, and partial indexes for small skewed subsets (`WHERE status = 'pending'`).
-- **Before dropping an index:** Compare uniqueness, predicates, column order, collation, operator classes, and constraint ownership (a narrower `UNIQUE` index isn't redundant with a wider index), and check production stats on the primary and every replica.
-- **Find:** Foreign-key columns no index leads with, newly added indexes no query uses (including copied library `index: true` flags), and indexes on encrypted secrets.
-- **Clear:** Foreign-key indexes created in raw `CREATE INDEX` migrations outside the ORM schema file.
+
+### Duplicate indexes
+
+A redundant non-unique index adds write and storage overhead without helping queries another index already serves. Never rely on a shared leading prefix alone — verify the full definition matches before recommending removal:
+
+- **What must match:** Access method, key columns and ordering, expressions, collations, operator classes, `INCLUDE` columns, and partial `WHERE` predicates. Never drop a unique or constraint-backing index in favor of a wider or plain index.
+- **Dialect checks and stats:** Compare visible named-column `BTREE` indexes on MySQL ([dialect/mysql.md](dialect/mysql.md)) and stored `sqlite_schema` definitions for expression or partial indexes on SQLite ([dialect/sqlite.md](dialect/sqlite.md)). On live databases, check production stats on the primary and every replica before dropping any index.
+- **Find:** Foreign-key columns no usable index leads with, duplicate non-unique indexes, newly added indexes no query uses (including copied library `index: true` flags), and indexes on encrypted secrets.
+- **Clear:** Foreign-key indexes created in raw `CREATE INDEX` migrations outside the ORM schema file, leaf-partition indexes covering a partitioned FK, and distinct indexes sharing only a prefix or differing in uniqueness, `INCLUDE` columns, collation, or predicates.
 
 ## Live diagnostics
 
@@ -137,7 +156,25 @@ select ...;
 rollback;
 ```
 
-Watch for `Seq Scan` on large tables, high `Rows Removed by Filter` relative to returned rows, and `Sort Method: external merge Disk`. Large row-estimate gaps are a lead to inspect, not proof of stale stats.
+Read plans carefully before blaming a missing index:
+
+- **Scan vs. seek:** Watch for `Seq Scan` on large tables, `Sort Method: external merge Disk`, and whole-index scans filtering rows (`Filter` with high `Rows Removed by Filter`, or MySQL `type: index`) rather than seeking via an `Index Cond` (`type: range` or `ref`). Large row-estimate gaps are a lead to inspect, not proof of stale stats.
+- **Not every scan is a bug:** Don't flag deliberately unfiltered reads, `ORDER BY` sorts, the preserved side of an outer join, or tiny tables (where planners prefer a scan) as missing indexes.
+- **Hidden foreign-key scans:** On Postgres, plain `EXPLAIN` on a parent write plans only the parent lookup and hides the trigger reads on referencing tables. Check the referencing index for `DELETE`, `MERGE`, `INSERT ... ON CONFLICT DO UPDATE`, and key-column `UPDATE`. Include partitions, rule writes, and `CASCADE`, `SET NULL`, or `SET DEFAULT` actions whose triggers are enabled. If permissions or RLS hide the lookup, mark it unchecked. SQLite shows these reads when `PRAGMA foreign_keys` is on.
+
+When auditing statements against `users (id primary key, name)` and `children (user_id references users (id))`, judge each write by whether it actually triggers the foreign-key check:
+
+```sql
+-- Triggers a lookup in children; scans without an index on user_id
+delete from users where id = :id;
+update users set id = :next where id = :id;
+
+-- Non-key update: does not touch id, so no scan on children
+update users set name = :name where id = :id;
+
+-- Fix: index the referencing column and verify the lookup seeks
+create index concurrently children_user_id_idx on children (user_id);
+```
 
 ### Production statistics
 
@@ -211,3 +248,5 @@ where c.contype = 'f'
 group by c.conrelid, c.conname, c.conkey
 order by table_name, fk_name;
 ```
+
+Review any row with `has_partial_index_to_review` set — a single key-column `IS NOT NULL` filter covers parent actions, while narrower predicates do not. Because this quick query checks leading column coverage only, inspect cross-type casts (such as bigint to numeric), collation mismatches, leaf partitions, and non-enforced Postgres 18 keys separately when present.

@@ -44,7 +44,7 @@ Atomicity and `CREATE INDEX CONCURRENTLY` support depend on the tool executing t
 | **Sequelize** (`sequelize-cli`, `umzug`) | Autocommit unless `up()` opens a transaction | Works outside `sequelize.transaction(...)` |
 | **TypeORM** | `migrationsTransactionMode: 'all'` by default | `transaction = false` with mode `'each'` or `'none'` |
 | **MikroORM** | One batch transaction (`allOrNothing: true`) or per-file (`false`) | `isTransactional(): false` (ship alone in its release) |
-| **Reylo Migrate** | One transaction per file with 500 ms lock timeout and retry | Generated automatically (`--blocking` overrides) |
+| **Reylo Migrate** | One transaction per file and its history row (500 ms lock timeout, then retry) | Generated automatically; runs outside a transaction, with no lock timeout and a separate history update |
 | **dbmate / Goose** | One transaction per file | `-- migrate:up transaction:false` / `-- +goose NO TRANSACTION` |
 | **Custom runner** | Inspect the script | Depends on the script |
 
@@ -63,6 +63,7 @@ First decide which migrations are pending and state how you decided:
 
 Check every pending migration's SQL for these hazards:
 
+- **Judge the result, not the DDL text:** Check missing primary keys, narrow auto-numbered keys, unindexed foreign keys, and duplicate indexes against the schema the whole pending batch leaves. Follow renames, and let a later file fix an earlier one. Attribute what survives to the file that introduced it. Renaming an existing duplicate index isn't a new defect, but reusing its name on a different key can be.
 - **Renames turned into `DROP` + `ADD`:** Diff generators often emit destructive drop-and-add pairs when a rename coincides with a type or nullability change; rewrite as `ALTER TABLE ... RENAME COLUMN`.
 - **Silent narrowing:** Casts like `timestamptz` to `date` or `numeric(10,2)` to `numeric(10,0)` drop precision silently; `bigint` to `integer` fails mid-deploy on out-of-range rows.
 - **Full-table rewrites:** Incompatible type changes (`integer` to `bigint`), volatile defaults on populated tables, `timestamp(3)` to `timestamptz(3)`, and adding a `STORED` generated column all rewrite the table under `ACCESS EXCLUSIVE`. Use `VIRTUAL` generated columns on Postgres 18 (if unindexed) or expand and contract.

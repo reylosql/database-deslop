@@ -13,6 +13,7 @@ SQLite's permissive defaults need explicit table options, null-safe JSON checks,
 Declare strict types, explicit instant units, and one normalization path:
 
 - **`STRICT` tables and booleans:** Type affinity lets `'abc'` into an `INTEGER` column. Declare hand-written tables `STRICT` (`INT`, `INTEGER`, `REAL`, `TEXT`, `BLOB`, and `ANY` only — incompatible with Prisma's `BOOLEAN`, `DATETIME`, `VARCHAR`, and `NUMERIC`). Model booleans as `INTEGER NOT NULL CHECK (active IN (0, 1))`.
+- **Primary keys:** Keep `INTEGER PRIMARY KEY` for auto-numbered tables — it is already a 64-bit signed `rowid` alias. Replacing it with `BIGINT` breaks the `rowid` alias and is rejected in `STRICT` tables.
 - **Instants:** Store ISO-8601 UTC `TEXT`, or integer epochs with the unit in the column name (`*_s`, `*_ms`) so seconds aren't passed to `new Date()` and shifted to 1970.
 - **Partial indexes:** Work as on Postgres (`WHERE archived_at IS NULL`).
 - **Case folding:** Without ICU (absent in `better-sqlite3`, `node:sqlite`, and D1), `lower()`, `upper()`, `LIKE`, and `COLLATE NOCASE` fold only A–Z and disagree with JS `toLowerCase()` on accented or Cyrillic text. Normalize in one place only.
@@ -90,14 +91,23 @@ Key SQLite query differences:
 - Write null-safe inequality as `status IS NOT 'archived'`.
 - Aggregating a `LEFT JOIN` with `json_group_array(json_object(...))` returns `[{"id":null}]` when a parent has no children; add `FILTER (WHERE p.id IS NOT NULL)` or move it into a correlated subquery.
 
+## Indexes (#35)
+
+SQLite and libSQL check foreign-key lookups by effective collation and affinity, not just by column name:
+
+- **Foreign-key collation and affinity:** A child index with default `BINARY` collation scans against a `NOCASE` parent key, whereas a matching `NOCASE` child index seeks. Partial indexes with `WHERE fk IS NOT NULL` cover parent actions, while additional filter predicates do not.
+- **Duplicate expression and partial indexes:** Because `pragma_index_xinfo` omits expression and `WHERE` predicate text, compare the stored `sql` definitions in `sqlite_schema` before calling expression or partial indexes duplicates.
+
 ## Diagnostics
 
 Run these read-only commands to inspect a query plan, journal mode, and foreign-key integrity:
 
 ```sql
-explain query plan <select_query>;
+pragma foreign_keys = on;
+explain query plan <statement>;
 pragma journal_mode;
 pragma foreign_key_check;
 ```
 
-On a fresh CLI session, `PRAGMA foreign_keys` and `PRAGMA busy_timeout` report `0` regardless of what the app configures, so verify those in the app's connection setup.
+- **Foreign-key write plans:** Enable `PRAGMA foreign_keys = ON` before running `EXPLAIN` or `EXPLAIN QUERY PLAN` on a parent `DELETE` or key `UPDATE` so the program plans the actual referencing-table lookup rather than relying on index names alone.
+- **Session defaults:** On a fresh CLI session, `PRAGMA foreign_keys` and `PRAGMA busy_timeout` report `0` regardless of what the app configures, so verify those in the app's connection setup.

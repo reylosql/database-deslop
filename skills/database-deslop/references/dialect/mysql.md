@@ -98,6 +98,7 @@ create table comments (
 
 Verify storage types, triggers, and server mode overrides:
 
+- **Auto-numbered keys:** Prefer `BIGINT AUTO_INCREMENT` over `TINYINT`, `SMALLINT`, `MEDIUMINT`, or `INT`, which can exhaust their range and require a blocking `COPY` rebuild to widen.
 - **Instants and `updated_at`:** Store instants as UTC `DATETIME(6)` with `DEFAULT (UTC_TIMESTAMP(6))` (`TIMESTAMP` ends in 2038). Using `ON UPDATE CURRENT_TIMESTAMP(6)` keeps any value an ORM writes back, so stale saves move it backwards ([modeling-and-primitives.md](../modeling-and-primitives.md#database-primitives-10)).
 - **Cascade triggers:** MySQL triggers don't fire on rows deleted by `ON DELETE CASCADE`; archive cascaded children explicitly inside the transaction.
 - **Unsafe overrides:** Check driver options and `information_schema` for `sql_mode=''` (turns invalid dates into `'0000-00-00'`), `utf8mb3` columns (reject 4-byte emoji), and `MyISAM` tables (ignore foreign keys and transactions).
@@ -154,6 +155,13 @@ where created_at < ?
 order by created_at desc, id desc
 limit 20;
 ```
+
+## Indexes (#35)
+
+InnoDB handles foreign-key indexing automatically, so focus MySQL index reviews on query access types and duplicates:
+
+- **Foreign-key indexes:** InnoDB creates an index for every foreign key automatically unless a matching leading index already exists, so unindexed foreign keys aren't an InnoDB issue.
+- **Duplicate indexes:** Compare visible named-column `BTREE` indexes in `information_schema.statistics` by exact column order, prefix length (`sub_part`), collation, and uniqueness before flagging a redundant non-unique index. A shared prefix alone isn't proof of redundancy.
 
 ## Diagnostics
 

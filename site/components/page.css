@@ -1,7 +1,7 @@
 /* ── Database Deslop editorial memo ──────────────────────────────────────────────────────────
    Whitepaper-inspired editorial hierarchy with yellow accents: unbroken flush-left reading
    column (42rem / 672px), Newsreader display headings, § section markers, quiet spec strip,
-   tabular rule permalinks (#01..#37), and 2px left hairline gutters for Avoid / Use code diffs.
+   tabular rule permalinks (#01..#33), and 2px left hairline gutters for Avoid / Use code diffs.
    Yellow obeys app/global.css: #fbc40e by night, and a fill, rule or wash
    only by day so nothing ever puts low-contrast yellow text on white. */
 

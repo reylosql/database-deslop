@@ -4,7 +4,7 @@
 
 Decoding, transaction, and prepared-statement checks for mysql2.
 
-## Decoding (#7, #11)
+## Decoding (#7, #10)
 
 Configure 64-bit integer handling and UTC parsing when creating a pool:
 
@@ -27,7 +27,7 @@ Default `mysql2` parsing loses precision or shifts dates across hosts:
 
 - **Find:** `createPool(` and `createConnection(` options on schemas with `BIGINT` columns, and `decimalNumbers: true`.
 
-## Transactions (#23)
+## Transactions (#21)
 
 Calling `pool.query("START TRANSACTION")` followed by `pool.query("INSERT ...")` hits different pooled connections, breaking atomicity. Check out one connection and run the entire transaction on it:
 
@@ -46,7 +46,7 @@ try {
 }
 ```
 
-## Raw SQL and connection options (#20, #31, #36)
+## Raw SQL and connection options (#18, #28, #33)
 
 Check parameter binding, prepared-statement caching, and TLS settings:
 

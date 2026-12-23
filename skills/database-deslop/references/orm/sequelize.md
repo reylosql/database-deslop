@@ -4,7 +4,7 @@
 
 Transaction, raw SQL, relation loading, migration, and decoding checks for Sequelize.
 
-## Transactions and retries (#23, #28)
+## Transactions and retries (#21, #25)
 
 Check whether `Sequelize.useCLS(namespace)` is configured before auditing transaction calls:
 
@@ -12,7 +12,7 @@ Check whether `Sequelize.useCLS(namespace)` is configured before auditing transa
 - **Statement-level retries:** Sequelize's global `retry` option retries a single statement even inside an aborted Postgres transaction, causing every retry to fail with `25P02`. Retry whole transactions on `40P01` and `40001`, and keep statement retries for autocommit queries.
 - **Find:** `sequelize.transaction(` callbacks missing `transaction:`, unmanaged transactions under CLS, and global `retry:` options.
 
-## Raw SQL, `findOrCreate`, and includes (#20, #27, #37)
+## Raw SQL, `findOrCreate`, and includes (#18, #24, #33)
 
 Avoid string interpolation, unconstrained upserts, and joined sibling collections:
 
@@ -29,14 +29,14 @@ const orders = await Order.findAll({
 - **Raw SQL:** Calls to `sequelize.query("... " + input)` and `Sequelize.literal(input)` splice input straight into SQL. Bind values with `replacements` or `bind`, and allowlist dynamic identifiers.
 - **`findOrCreate`:** Safe under concurrency only when a `UNIQUE` constraint covers its `where:` columns (it catches `UniqueConstraintError` and re-reads). Without `{ transaction }` or CLS, it opens its own transaction and takes a second connection if called inside an outer one.
 
-## Migrations and rolling deploys (#13, #14, #15)
+## Migrations and rolling deploys (#12, #13, #14)
 
 Keep `sequelize.sync({ alter: true })` and `sequelize.sync({ force: true })` strictly in test helpers; production deploys should run versioned migrations via `umzug` or `sequelize-cli`.
 
 - **Transactions and locks:** Neither `umzug` nor `sequelize-cli` wraps `up()` in a transaction or takes a migration lock. Wrap atomic DDL in `queryInterface.sequelize.transaction(...)`, run `CREATE INDEX CONCURRENTLY` outside it, and serialize concurrent deploys.
 - **Column drops:** Sequelize selects every mapped model attribute by name, so dropping a column in the same release that removes its attribute breaks rolling deploys. Remove the attribute one release first.
 
-## Decoding and JSON indexes (#7, #33)
+## Decoding and JSON indexes (#7, #30)
 
 Sequelize overrides `pg`'s parsers only for types it maps explicitly:
 

@@ -4,16 +4,16 @@ Valid SQL can still cause downtime if it holds a blocking lock or drops a column
 
 ## Contents
 
-1. [Custom SQL migrations (#12)](#custom-sql-migrations-12)
+1. [Custom SQL migrations (#11)](#custom-sql-migrations-11)
 2. [How each tool runs migrations](#how-each-tool-runs-migrations)
-3. [Reviewing pending DDL (#13)](#reviewing-pending-ddl-13)
-4. [DDL on live Postgres tables (#14)](#ddl-on-live-postgres-tables-14)
-5. [Expand and contract (#14)](#expand-and-contract-14)
-6. [Backfills (#14)](#backfills-14)
-7. [Versioned migrations (#15)](#versioned-migrations-15)
-8. [Testing against production's engine (#16)](#testing-against-productions-engine-16)
+3. [Reviewing pending DDL (#12)](#reviewing-pending-ddl-12)
+4. [DDL on live Postgres tables (#13)](#ddl-on-live-postgres-tables-13)
+5. [Expand and contract (#13)](#expand-and-contract-13)
+6. [Backfills (#13)](#backfills-13)
+7. [Versioned migrations (#14)](#versioned-migrations-14)
+8. [Testing against production's engine (#15)](#testing-against-productions-engine-15)
 
-## Custom SQL migrations (#12)
+## Custom SQL migrations (#11)
 
 When an ORM schema language can't express a `CHECK`, partial or expression index, exclusion constraint, generated column, view, trigger, RLS policy, or SQLite `STRICT` table, add it in a custom SQL migration instead of dropping the invariant:
 
@@ -54,7 +54,7 @@ Account for these runner quirks before judging a migration:
 - **Drizzle batching:** On SQLite, `migrate()` opens a deferred `BEGIN`, so `PRAGMA foreign_keys` inside a file does nothing and `PRAGMA journal_mode = wal` fails. On Postgres, files that exit the batch early with `COMMIT;` + `--> statement-breakpoint` run subsequent statements non-transactionally and must be re-runnable.
 - **Custom apply scripts:** Many repos generate with `drizzle-kit` or `prisma` and apply via a custom script. Inspect whether it wraps per-file or whole-batch transactions, sets `lock_timeout`, swallows `42P07`/`42710` "already exists" errors (skipping the rest of the file), or acquires `pg_advisory_lock` against concurrent deploys.
 
-## Reviewing pending DDL (#13)
+## Reviewing pending DDL (#12)
 
 First decide which migrations are pending and state how you decided:
 
@@ -63,7 +63,9 @@ First decide which migrations are pending and state how you decided:
 
 Check every pending migration's SQL for these hazards:
 
-- **Judge the result, not the DDL text:** Check missing primary keys, narrow auto-numbered keys, unindexed foreign keys, and duplicate indexes against the schema the whole pending batch leaves. Follow renames, and let a later file fix an earlier one. Attribute what survives to the file that introduced it. Renaming an existing duplicate index isn't a new defect, but reusing its name on a different key can be.
+- **Batch-end schema vs. point-in-time locks:** Check persistent schema defects (missing primary keys, narrow auto-numbered keys, unindexed foreign keys, and duplicate indexes) against the schema the whole pending batch leaves. Follow renames, let a later file fix an earlier one, and attribute what survives to the introducing file. Renaming an existing duplicate index isn't a new defect, though reusing its name on a different key can be. Check lock exposure at every point inside each transaction instead: a later file can add a missing index, not undo a minute of blocked writes.
+- **Follow the physical table:** Track each table through schema qualification, quoted names, renames, replacement, and runtime partitions. A newly created table taking over a live table's name is not an unused table.
+- **Inline checks vs. nullable foreign keys:** Adding a nullable column with `REFERENCES` and no non-null default skips scanning existing rows because every value starts `NULL`, though it still takes a brief metadata lock on both tables. An inline column `CHECK` (`ADD COLUMN ... CHECK (...)`) scans every existing row under `ACCESS EXCLUSIVE`. Adding a validated foreign key to existing data blocks writes on both child and parent while scanning the child.
 - **Renames turned into `DROP` + `ADD`:** Diff generators often emit destructive drop-and-add pairs when a rename coincides with a type or nullability change; rewrite as `ALTER TABLE ... RENAME COLUMN`.
 - **Silent narrowing:** Casts like `timestamptz` to `date` or `numeric(10,2)` to `numeric(10,0)` drop precision silently; `bigint` to `integer` fails mid-deploy on out-of-range rows.
 - **Full-table rewrites:** Incompatible type changes (`integer` to `bigint`), volatile defaults on populated tables, `timestamp(3)` to `timestamptz(3)`, and adding a `STORED` generated column all rewrite the table under `ACCESS EXCLUSIVE`. Use `VIRTUAL` generated columns on Postgres 18 (if unindexed) or expand and contract.
@@ -101,7 +103,7 @@ end $$;
 - **Find:** In pending SQL: `drop column` beside a similar `add column`, narrowing `alter column ... type`, `add column ... generated always as (...) stored`, `if not exists` on constraints/policies/types, `alter type ... add value` used in the same file, and unsafe backfills.
 - **Applied migrations:** Don't re-audit applied DDL, but report broken state left behind as a lead — `INVALID` indexes (`select indexrelid::regclass from pg_index where not indisvalid`) and unvalidated constraints (`select conname from pg_constraint where not convalidated`).
 
-## DDL on live Postgres tables (#14)
+## DDL on live Postgres tables (#13)
 
 Apply these locks and phasing rules to existing tables with live traffic; small constant config tables and brand-new unused tables don't need them.
 
@@ -155,7 +157,7 @@ Roll out a new constraint in five steps:
 2. Repair violating rows in committed batches outside DDL using authoritative data (never invent zeros or placeholders).
 3. Add the constraint `NOT VALID` with a short `lock_timeout`.
 4. Repair any stragglers written before step 3 (note: an unvalidated `CHECK` blocks all updates to bad rows, whereas a `NOT VALID` FK does not block unrelated column updates).
-5. Run `VALIDATE CONSTRAINT`.
+5. Run `VALIDATE CONSTRAINT` in a **separate committed transaction**. Running `NOT VALID` and `VALIDATE` in one Postgres transaction keeps the strong lock across the whole scan. Watch for runners that wrap multiple files in one batch transaction, including Drizzle `migrate()`, Knex, and TypeORM `'all'`.
 
 Migration 1 registers the constraint without scanning:
 
@@ -184,13 +186,14 @@ To add `NOT NULL` without a full-table `ACCESS EXCLUSIVE` scan:
 
 ### Lock queues
 
-An `ALTER TABLE` waiting behind a long query stalls every conflicting query queued behind it. Always set `SET LOCAL lock_timeout = '2s'` inside `BEGIN ... COMMIT` (never in autocommit, where `SET LOCAL` expires immediately) and retry on timeout.
+An `ALTER TABLE` waiting behind a long query stalls every conflicting query behind it. Any work left in the same transaction keeps that lock held until `COMMIT`:
 
-Alter at most one large active table per transaction so strong locks on multiple busy tables can't deadlock against concurrent queries.
+- **Bound wait time, not hold duration:** Set `SET LOCAL lock_timeout = '2s'` inside `BEGIN ... COMMIT`, never in autocommit where `SET LOCAL` expires immediately, and retry on timeout. That bounds how long DDL waits for a lock, not how long it holds the lock afterward. Don't flag missing timeout SQL when the runner sets `lock_timeout`.
+- **Keep long work outside the locking transaction:** Any slow statement after a locking `ALTER TABLE` in the same transaction keeps the altered table blocked until `COMMIT`, including a full-table `UPDATE`, `INSERT ... SELECT`, `CREATE TABLE ... AS`, repeated batches, or a scan of an unrelated table. Reading in index order isn't a bounded batch. Move lengthy work before acquiring the lock or after `COMMIT`, and keep anything left under the lock to a single-key lookup or one tiny bounded step.
+- **Check hidden lock sites:** Inspect `DO` blocks, called functions, and `ALTER DOMAIN` statements too. Alter at most one large active table per transaction so locks on multiple busy tables can't deadlock concurrent queries.
+- **Find:** `alter column ... type`, `not valid` and `validate` in one transaction, lengthy writes or scans after `alter table` in the same transaction, `alter domain`, multiple large tables locked in one transaction, and blocking DDL without a runner or SQL `lock_timeout`.
 
-- **Find:** `alter column ... type`, multiple large tables locked in one transaction, and blocking DDL without `lock_timeout`.
-
-## Expand and contract (#14)
+## Expand and contract (#13)
 
 Previous release containers keep serving traffic during a rolling deploy. Never drop a column, narrow a type, or tighten a constraint while running code still reads or writes it (especially under ORMs like Sequelize, TypeORM, and Prisma that select every mapped attribute by name).
 
@@ -210,7 +213,7 @@ Handle enums and JSON checks with the same multi-release discipline:
 - **JSON Schema / `CHECK`:** Widen the constraint to accept old and new shapes, deploy readers for both, switch writers and backfill, then tighten the constraint last.
 - **Find:** Pending `DROP COLUMN`, `RENAME COLUMN`, or narrowing `ALTER ... TYPE` on columns the previous release still queries.
 
-## Backfills (#14)
+## Backfills (#13)
 
 Run every backfill in small committed batches outside DDL transactions, guarded against overwriting newer live writes (`WHERE new_col IS NULL`):
 
@@ -219,7 +222,7 @@ Run every backfill in small committed batches outside DDL transactions, guarded 
 - **Backfill derived records for existing states:** When a deploy adds a handler that creates a record on state transition, rows already in that state won't re-enter the handler — backfill them or generate the record on demand.
 - **Find:** Unbatched or unguarded backfills, startup-command backfills, and new per-state records with no backfill for pre-existing rows.
 
-## Versioned migrations (#15)
+## Versioned migrations (#14)
 
 Change shared and production schemas exclusively through versioned, immutable migrations:
 
@@ -231,12 +234,12 @@ Change shared and production schemas exclusively through versioned, immutable mi
 - **Find:** `synchronize:`, `.sync(`, `updateSchema(`, `db push`, and `drizzle-kit push` across code, Dockerfiles, CI workflows, and `package.json`.
 - **Clear:** Push commands targeting only local or throwaway CI databases.
 
-## Testing against production's engine (#16)
+## Testing against production's engine (#15)
 
 Match dev and CI databases to production's engine, major version, and environment:
 
-- **Engine and version parity:** SQLite in tests against Postgres or MySQL in production hides type, null, locking, transactional-DDL, and syntax bugs; major version gaps (such as Postgres 14 vs. 18) do the same.
+- **Engine and version parity:** SQLite in tests against Postgres or MySQL in production hides type, null, locking, transactional-DDL, and syntax bugs. Match production's target version and settings, not only the same major. Even patch releases can change online-DDL behavior: a `text` `utf8mb4` change with `LOCK=NONE` passed on MySQL 8.4.11 and failed on 8.4.13, while the unhinted statement passed.
 - **Environment parity:** Match extensions (`pg_jsonschema`, `pg_trgm`, `btree_gist`, `pgcrypto`), collation, `TimeZone`, MySQL `sql_mode`, and non-superuser RLS roles. Don't judge query plans or locks on 10-row seeds.
-- **Upgrade tests:** Replay pending migrations over the previous schema populated with realistic legacy rows (never unmasked production PII in untrusted PRs), paired with accept and reject tests for each invariant.
+- **Fresh and upgrade replay:** Replay migrations from an empty database and over the previous schema with realistic legacy rows (never unmasked production PII in untrusted PRs). Pair each invariant with accept and reject tests.
 - **Find:** `sqlite` or `:memory:` in test config for Postgres/MySQL apps, older CI database images, missing extensions, and mocked clients in tests covering `23505`, `P2002`, or `ER_DUP_ENTRY`.
 - **Clear:** Unit tests using mocks alongside integration tests on the real engine; only constraint-dependent logic tested solely against mocks is a defect.

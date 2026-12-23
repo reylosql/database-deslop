@@ -4,7 +4,7 @@
 
 MySQL 8 and 8.4 equivalents for the core schema, migration, concurrency, and query rules.
 
-## Modeling (#3, #4, #6, #10, #11)
+## Modeling (#3, #4, #6, #9, #10)
 
 MySQL 8 needs explicit collations, generated columns for partial uniqueness, and JSON Schema checks to match Postgres invariants.
 
@@ -99,11 +99,11 @@ create table comments (
 Verify storage types, triggers, and server mode overrides:
 
 - **Auto-numbered keys:** Prefer `BIGINT AUTO_INCREMENT` over `TINYINT`, `SMALLINT`, `MEDIUMINT`, or `INT`, which can exhaust their range and require a blocking `COPY` rebuild to widen.
-- **Instants and `updated_at`:** Store instants as UTC `DATETIME(6)` with `DEFAULT (UTC_TIMESTAMP(6))` (`TIMESTAMP` ends in 2038). Using `ON UPDATE CURRENT_TIMESTAMP(6)` keeps any value an ORM writes back, so stale saves move it backwards ([modeling-and-primitives.md](../modeling-and-primitives.md#database-primitives-10)).
+- **Instants and `updated_at`:** Store instants as UTC `DATETIME(6)` with `DEFAULT (UTC_TIMESTAMP(6))` (`TIMESTAMP` ends in 2038). Using `ON UPDATE CURRENT_TIMESTAMP(6)` keeps any value an ORM writes back, so stale saves move it backwards ([modeling-and-primitives.md](../modeling-and-primitives.md#database-primitives-9)).
 - **Cascade triggers:** MySQL triggers don't fire on rows deleted by `ON DELETE CASCADE`; archive cascaded children explicitly inside the transaction.
 - **Unsafe overrides:** Check driver options and `information_schema` for `sql_mode=''` (turns invalid dates into `'0000-00-00'`), `utf8mb3` columns (reject 4-byte emoji), and `MyISAM` tables (ignore foreign keys and transactions).
 
-## Migrations (#13, #14)
+## Migrations (#12, #13)
 
 MySQL executes `ALTER TABLE` under one of three algorithms:
 
@@ -121,11 +121,11 @@ alter table orders
   algorithm=inplace;
 ```
 
-- **Locks and FK checks:** Omit `LOCK=NONE` on Galera-based servers (Percona XtraDB Cluster and MariaDB Galera refuse `LOCK=NONE` on in-place `ALTER`s, and MySQL already takes the weakest lock the algorithm allows). Never disable `foreign_key_checks` just to get `INPLACE`, which skips validation.
+- **Locks and FK checks:** Omit `LOCK=NONE` on Galera-based servers such as Percona XtraDB Cluster and MariaDB Galera, which refuse it. Don't prescribe `LOCK=NONE` everywhere, and don't assume omitting it guarantees online DDL: a `text` `utf8mb4` change with `LOCK=NONE` passed on MySQL 8.4.11 and failed on 8.4.13, while the unhinted statement passed. Check actual table-copy behavior, replicas, and server settings on the target version, and never disable `foreign_key_checks` just to get `INPLACE`.
 - **Implicit DDL commits:** MySQL commits before and after every DDL statement. Isolate risky DDL in its own file, and combine column + index/FK additions into one `ALTER` (Knex emits separate `ALTER`s, so a rerun guard checking only for the column skips an index after a partial failure).
 - **MariaDB syntax:** Extensions like `INSERT ... RETURNING`, `CREATE INDEX IF NOT EXISTS`, and `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` fail with error `1064` on MySQL 8.0 and 8.4.
 
-## Concurrency (#24, #26)
+## Concurrency (#22, #23)
 
 InnoDB defaults to `REPEATABLE READ`, where gap locks and snapshot visibility behave differently from Postgres:
 
@@ -135,7 +135,7 @@ InnoDB defaults to `REPEATABLE READ`, where gap locks and snapshot visibility be
 - **JSON arrays:** Append atomically in SQL with `JSON_ARRAY_APPEND(COALESCE(col, JSON_ARRAY()), '$', CAST(? AS JSON))` instead of reading and rewriting in JS.
 - **Advisory locks:** MySQL's `GET_LOCK()` is session-scoped; release it in `finally` and don't use it behind a transaction pooler.
 
-## Queries (#32, #34)
+## Queries (#29, #31)
 
 Key MySQL query differences:
 
@@ -156,7 +156,7 @@ order by created_at desc, id desc
 limit 20;
 ```
 
-## Indexes (#35)
+## Indexes (#32)
 
 InnoDB handles foreign-key indexing automatically, so focus MySQL index reviews on query access types and duplicates:
 

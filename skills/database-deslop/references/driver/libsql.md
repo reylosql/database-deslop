@@ -4,7 +4,7 @@
 
 Batch, local pooling, and integer precision checks for libSQL and Turso.
 
-## Transactions and batches (#23, #24, #27)
+## Transactions and batches (#21, #22, #24)
 
 Pass `"write"` explicitly to `batch()` for writes so the transaction takes its write lock up front rather than running in the default `"deferred"` mode:
 
@@ -27,7 +27,7 @@ await client.batch(
 - **HTTP transactions:** Calling `client.transaction("write")` works over `libsql://` and `https://`, but holds a server stream open across round trips and fails if idle or interrupted in serverless runtimes. Prefer one `batch([...], "write")` when no JS decision sits between statements, and keep external calls out of transactions.
 - **Conflict writes:** Avoid `INSERT OR REPLACE`, which deletes the conflicting row first, firing `ON DELETE CASCADE` and suppressing unique-violation errors ([dialect/sqlite.md](../dialect/sqlite.md)).
 
-## Local connection pooling (#31)
+## Local connection pooling (#28)
 
 In 0.18, local file URLs and in-memory or replica URLs manage connections differently:
 

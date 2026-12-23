@@ -4,11 +4,11 @@ Slow endpoints usually issue a query count that grows with data size. Two or thr
 
 ## Contents
 
-1. [Round trips that grow with data (#36)](#round-trips-that-grow-with-data-36)
-2. [Sibling-collection joins (#37)](#sibling-collection-joins-37)
+1. [Round trips that grow with data (#33)](#round-trips-that-grow-with-data-33)
+2. [Sibling-collection joins (#33)](#sibling-collection-joins-33)
 3. [Single-statement replacements](#single-statement-replacements)
 
-## Round trips that grow with data (#36)
+## Round trips that grow with data (#33)
 
 Keep query counts constant as result sets grow:
 
@@ -18,7 +18,7 @@ Keep query counts constant as result sets grow:
 - **Find:** `await`ed queries inside `for`, `forEach`, `map`, or resolvers, and `.filter(`, `.sort(`, or `.length` over queries missing `where` or `limit`.
 - **Clear:** Prisma `include` (`WHERE fk IN (...)` per relation), Drizzle relational `with` (one query with lateral subqueries), loops over small constant lists (such as configured providers), and per-row writes coupled to per-row external API calls.
 
-## Sibling-collection joins (#37)
+## Sibling-collection joins (#33)
 
 A flat `LEFT JOIN` across two to-many relations of the same parent multiplies rows (50 posts × 40 logins = 2,000 rows per user). TypeORM's default multi-relation joins, Sequelize `hasMany` includes without `separate: true`, and MikroORM's joined load strategy all hit this — split into separate queries, use `LATERAL`, or aggregate each relation in its own subquery.
 

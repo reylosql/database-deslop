@@ -4,7 +4,7 @@
 
 Schema sync, optimistic locking, query builder, migration, and pooling checks for TypeORM.
 
-## Schema sync (#15)
+## Schema sync (#14)
 
 With `synchronize: true`, TypeORM alters the live schema on every boot, dropping columns and taking blocking locks. Keep it disabled everywhere except local dev and tests, and watch for inverted checks:
 
@@ -16,7 +16,7 @@ export const db = new DataSource({
 });
 ```
 
-## Optimistic locking with `@VersionColumn` (#24)
+## Optimistic locking with `@VersionColumn` (#22)
 
 Although `@VersionColumn()` increments the column on `.save()`, TypeORM's `UPDATE` filters by primary key alone and omits `AND version = :previousVersion`. Put the version check in the update and treat any affected count other than 1 as a conflict:
 
@@ -34,7 +34,7 @@ const res = await manager
 if (res.affected !== 1) throw new ConflictError("stale version");
 ```
 
-## Missing values and raw SQL (#19, #20)
+## Missing values and raw SQL (#17, #18)
 
 Plain-object find options and query-builder strings fail in different ways:
 
@@ -42,9 +42,9 @@ Plain-object find options and query-builder strings fail in different ways:
 - **SQL fragment interpolation:** Passing strings to `.where("email = '" + email + "'")`, `.orderBy(req.query.sort)`, or `.addSelect(userExpr)` splices input straight into SQL.
 - **Shared parameter names:** Reusing `:s` across `.where("status = :s", { s: "open" }).andWhere("priority = :s", { s: "high" })` binds `"high"` in both places.
 - **Find:** `findOneBy(` or `findBy(` with optional inputs, and concatenated or request-derived strings in `.where(`, `.orderBy(`, or `.addSelect(`.
-- **Clear:** Every `DataSource` sets `invalidWhereValuesBehavior` to throw; check once and mark #19 enforced for find options.
+- **Clear:** Every `DataSource` sets `invalidWhereValuesBehavior` to throw; check once and mark #17 enforced for find options.
 
-## Transactions and migrations (#13, #23, #27)
+## Transactions and migrations (#12, #21, #24)
 
 Check transaction managers, migration transaction modes, and upsert targets:
 
@@ -52,7 +52,7 @@ Check transaction managers, migration transaction modes, and upsert targets:
 - **Migration modes:** The `migrationsTransactionMode` option defaults to `"all"`, wrapping all pending migrations in one transaction and throwing `ForbiddenTransactionModeOverrideError` if a class sets `public transaction = false`. Use `"each"` or `"none"` for `CREATE INDEX CONCURRENTLY`, and inspect any custom upgrade command before judging transaction scope ([migrations-and-ddl.md](../migrations-and-ddl.md#how-each-tool-runs-migrations)).
 - **Upsert targets:** Calling `repository.upsert(..., { conflictPaths })` requires a non-partial unique index on those exact columns.
 
-## Pools and query shape (#31, #37)
+## Pools and query shape (#28, #33)
 
 TypeORM forwards pool settings to `pg` across two places — inspect `extra` before flagging missing timeouts:
 

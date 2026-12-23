@@ -1,14 +1,14 @@
 # Driver boundaries, SQL correctness, indexing, and diagnostics
 
-Queries lose precision at the driver boundary (Rule 7) or return wrong rows and miss indexes in SQL (Rules 32–35). Examples use Postgres; see [dialect/mysql.md](dialect/mysql.md) and [dialect/sqlite.md](dialect/sqlite.md) for MySQL and SQLite.
+Queries lose precision at the driver boundary (Rule 7) or return wrong rows and miss indexes in SQL (Rules 29–32). Examples use Postgres; see [dialect/mysql.md](dialect/mysql.md) and [dialect/sqlite.md](dialect/sqlite.md) for MySQL and SQLite.
 
 ## Contents
 
 1. [Decoding at the driver boundary (#7)](#decoding-at-the-driver-boundary-7)
-2. [Null and range traps (#32)](#null-and-range-traps-32)
-3. [Index-usable predicates and `LIKE` (#33)](#index-usable-predicates-and-like-33)
-4. [Bounded lists and keyset pagination (#34)](#bounded-lists-and-keyset-pagination-34)
-5. [Indexes (#35)](#indexes-35)
+2. [Null and range traps (#29)](#null-and-range-traps-29)
+3. [Index-usable predicates and `LIKE` (#30)](#index-usable-predicates-and-like-30)
+4. [Bounded lists and keyset pagination (#31)](#bounded-lists-and-keyset-pagination-31)
+5. [Indexes (#32)](#indexes-32)
 6. [Live diagnostics](#live-diagnostics)
 
 ## Decoding at the driver boundary (#7)
@@ -30,7 +30,7 @@ Always check which layer decodes the column: an ORM passing per-query parsers ov
 - **Find:** `setTypeParser`, `mode: "number"`, `sql<number>` over `count(`, `Number(row.` on id or money columns, `new Date(` on cursor values, and `res.rows as {`.
 - **Clear:** Values parsed with `Number(...)` or cast with `::int`, `number` columns bounded below `2^53` (byte sizes, versions, row counts), and traps overridden by the decoding layer.
 
-## Null and range traps (#32)
+## Null and range traps (#29)
 
 SQL's three-valued logic and inclusive bounds break common predicates and checks:
 
@@ -42,7 +42,7 @@ SQL's three-valued logic and inclusive bounds break common predicates and checks
 - **Find:** `not in (select`, `!=` or `<>` on nullable columns, `between` on timestamps, and `if (!rows)`.
 - **Clear:** `NOT IN` over literals or `NOT NULL` columns, and `BETWEEN` on integers or whole dates.
 
-## Index-usable predicates and `LIKE` (#33)
+## Index-usable predicates and `LIKE` (#30)
 
 A B-tree index only seeks when the indexed column stands bare on one side of the comparison ([Markus Winand, Use The Index, Luke](https://use-the-index-luke.com/)). Rewrite wrapped predicates as ranges, or move arithmetic onto the bound:
 
@@ -80,7 +80,7 @@ where code like replace(
 - **Find:** Functions or arithmetic around columns in `WHERE`, concatenated user input in `like`/`ilike`, and user-fed `contains:` or `startsWith:` filters.
 - **Clear:** Wrapped columns backed by a matching expression index, and literal substring tests on small tables.
 
-## Bounded lists and keyset pagination (#34)
+## Bounded lists and keyset pagination (#31)
 
 Put an upper `LIMIT` on every list endpoint — even one with a `?since=` filter, which callers can set to 1970. Deep `OFFSET` queries scan and discard earlier rows and drift under concurrent writes ([Markus Winand, "No Offset"](https://use-the-index-luke.com/no-offset)); small bounded offsets on quiet admin lists are fine.
 
@@ -109,7 +109,7 @@ Serialize stream writers with `pg_advisory_xact_lock`, or read only below the ol
 - **Find:** `findMany` or `select` without `take`/`limit` on growing tables, page-computed `skip:`/`offset`, and `seq >` or `id >` cursors on active write tables.
 - **Clear:** Lists bounded by the data model (such as a user's API keys, one tenant's users, or an enum-sized lookup table); state the bound.
 
-## Indexes (#35)
+## Indexes (#32)
 
 Match index structure to the queries, joins, and parent writes the table actually serves.
 

@@ -34,7 +34,7 @@ const { rows } = await pool.query(
 
 - **Find:** `res.rows as {`, `setTypeParser(`, and `new Date(` on a value used as a cursor.
 
-## Transactions and checkouts (#23)
+## Transactions and checkouts (#21)
 
 Calling `pool.query("BEGIN")`, `pool.query("INSERT ...")`, and `pool.query("COMMIT")` checks out a different connection per statement, so nothing runs inside the transaction and `BEGIN` leaks an idle transaction. Check out one client and release it in `finally`:
 
@@ -62,7 +62,7 @@ Never call `pool.connect()` inside a helper whose caller already holds a client:
 
 - **Find:** `pool.query("BEGIN")`, `pool.connect()` without `finally`, and nested `pool.connect()` calls inside helpers.
 
-## Timeouts and lock waits (#31)
+## Timeouts and lock waits (#28)
 
 Set pool and server-side timeouts explicitly so stalled queries don't hold locks or pin connections indefinitely:
 
@@ -70,7 +70,7 @@ Set pool and server-side timeouts explicitly so stalled queries don't hold locks
 - **Server-side timeouts:** Set `statement_timeout` and `idle_in_transaction_session_timeout`. Don't rely on `query_timeout` alone — it only rejects the JS promise while the query keeps running and holding locks on Postgres; set `query_timeout` slightly longer than `statement_timeout`.
 - **Lock waits:** Wrapping a query in `Promise.race([timeout, client.query(...)])` leaves it waiting and pins the connection (queuing any `ROLLBACK` behind it). Bound lock waits in SQL with `SET LOCAL lock_timeout`.
 
-## Pool errors and TLS (#31)
+## Pool errors and TLS (#28)
 
 Apply these checks wherever code constructs a `pg.Pool` directly (Knex and ORMs above it manage their own pools, and Sequelize attaches its own `'error'` listener — map timeouts and TLS to their pool config):
 

@@ -4,7 +4,7 @@
 
 Connection pooling, HTTP drivers, shared caches, and serverless checks across edge and Node runtimes.
 
-## Cloudflare Workers and Hyperdrive (#31)
+## Cloudflare Workers and Hyperdrive (#28)
 
 Workers cannot share TCP sockets across requests, so the one-pool-per-process rule does not apply. Create a client inside `fetch()` and close it via `ctx.waitUntil()`:
 
@@ -31,7 +31,7 @@ Hyperdrive supports named prepared statements natively, so setting `prepare: fal
 
 - **Clear:** A client per request inside `fetch()`, and omitting `prepare: false` on Hyperdrive.
 
-## Transaction poolers (#22, #31)
+## Transaction poolers (#20, #28)
 
 Behind a transaction-mode pooler (PgBouncer with `pool_mode = transaction`, Supabase on port `6543`, or Neon `-pooler` hosts), session state outlives the request that set it:
 
@@ -40,14 +40,14 @@ Behind a transaction-mode pooler (PgBouncer with `pool_mode = transaction`, Supa
 - **Migrations:** Point `prisma migrate deploy` and Drizzle `migrate()` at the direct connection URL so locks and session settings hold.
 - **Find:** `SET ` without `LOCAL` in request code, `pg_advisory_lock(`, and `LISTEN` on a pooled URL.
 
-## HTTP drivers (#23)
+## HTTP drivers (#21)
 
 HTTP-only drivers lack interactive transactions, so sequential `await`ed writes commit one at a time:
 
 - **Affected drivers:** Neon's HTTP driver (`neon(...)` from `@neondatabase/serverless`), Cloudflare D1, and `supabase-js`.
 - **Safe alternatives:** Group atomic writes with `db.batch([...])` when no JS logic sits between statements, or use Neon's WebSocket `Pool` for read-then-write transactions.
 
-## Shared caches (#17)
+## Shared caches (#16)
 
 A properly scoped query still leaks across tenants if a shared cache omits the tenant from its key:
 
@@ -70,7 +70,7 @@ const getRecentInvoices = (tenantId: string) =>
 - **HTTP headers:** Never return tenant-scoped responses with `Cache-Control: public`.
 - **Clear:** Cached global data such as an install count or public catalog.
 
-## Node serverless (#31)
+## Node serverless (#28)
 
 Size pools for how the serverless platform handles concurrency:
 
@@ -78,15 +78,15 @@ Size pools for how the serverless platform handles concurrency:
 - **Vercel Fluid compute:** Default for new projects; one instance runs concurrent requests against one module-scope pool. Size `max` for that concurrency and call the experimental `attachDatabasePool(pool)` from `@vercel/functions` so idle clients close before suspension.
 - **Timeouts and checkouts:** Set `idleTimeoutMillis` and `connectionTimeoutMillis`, keep each request to one checkout (nested checkouts double connection demand), and configure Prisma via `connection_limit` and `pool_timeout` in the URL (`max` applies to `pg` and `mysql2` only).
 
-## Long-lived servers and Bun (#31)
+## Long-lived servers and Bun (#28)
 
 Bun and Node containers keep one module-scope pool for the life of the process, following the standard Node pool rules. When web, worker, and cron processes run separate pools, check their sum against the pooler's and database's connection limits.
 
-## Read replicas (#24)
+## Read replicas (#22)
 
 A replica read right after a primary write can miss the write. Route reads that must observe the user's own write — post-submit pages and pre-write checks — to the primary, and document acceptable staleness for every replica read.
 
-## Background work on Vercel (#29, #30)
+## Background work on Vercel (#26, #27)
 
 Check cron overlaps, `waitUntil` durability, and hosted queue settings:
 

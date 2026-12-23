@@ -4,16 +4,16 @@ Application authorization holds only when queries carry the session's user or te
 
 ## Contents
 
-1. [By-id authorization (#17)](#by-id-authorization-17)
-2. [Tenant identity (#18)](#tenant-identity-18)
-3. [Missing filter values (#19)](#missing-filter-values-19)
-4. [Raw SQL (#20)](#raw-sql-20)
-5. [Composite tenant foreign keys (#21)](#composite-tenant-foreign-keys-21)
-6. [Postgres RLS (#22)](#postgres-rls-22)
+1. [By-id authorization (#16)](#by-id-authorization-16)
+2. [Tenant identity (#16)](#tenant-identity-16)
+3. [Missing filter values (#17)](#missing-filter-values-17)
+4. [Raw SQL (#18)](#raw-sql-18)
+5. [Composite tenant foreign keys (#19)](#composite-tenant-foreign-keys-19)
+6. [Postgres RLS (#20)](#postgres-rls-20)
 7. [Supabase and PostgREST](#supabase-and-postgrest)
 8. [Schema per tenant](#schema-per-tenant)
 
-## By-id authorization (#17)
+## By-id authorization (#16)
 
 Any id arriving in a request path, body, or RPC input is caller-controlled. Scope lookups, updates, and deletes to the active session, and authorize any tenant id the caller supplies first:
 
@@ -56,7 +56,7 @@ Two adjacent surfaces can still leak scoped queries:
   - `unique (endpoint)` or `unique (token)` beside an owner column never cleared on sign-out
 - **Clear:** An earlier ownership check on the same id in the handler, authorizing middleware (tRPC `.use`, Nest guards, route loaders — read the middleware first), and server-derived ids from an already authorized parent.
 
-## Tenant identity (#18)
+## Tenant identity (#16)
 
 Logins, slugs, and names can be renamed or transferred, so looking up a tenant by name can land on a stale row belonging to a previous owner. Match the identity provider's immutable ids at every step of the path:
 
@@ -80,7 +80,7 @@ Matching the repository id alone isn't enough: a transferred repository keeps it
 - **Find:** `limit 1` or `findFirst` over `name`, `login`, `slug`, `email`, or `domain`, and OIDC claims like `repository` or `owner` used where `repository_id` and `repository_owner_id` exist.
 - **Clear:** Lookups on a uniquely constrained column whose values the provider guarantees never to reuse.
 
-## Missing filter values (#19)
+## Missing filter values (#17)
 
 If a scoping value is missing, the query must fail rather than widen. Each TypeScript query layer handles missing values differently:
 
@@ -109,7 +109,7 @@ Never pass a request object straight into a filter or update payload: callers co
   - `where: req.body` and `data: req.body`
 - **Clear:** Values validated as required at both compile time and runtime.
 
-## Raw SQL (#20)
+## Raw SQL (#18)
 
 Bind data values as parameters, and validate dynamic table or column names against a fixed allowlist:
 
@@ -133,7 +133,7 @@ const order = { created: sql`created_at`, title: sql`title` }[sort];
 - **Find:** Every escape hatch in the table above, tracing each interpolated value back to its source.
 - **Clear:** Interpolated constants, allowlisted identifiers, enums, or validated values (list as cleared rather than flagging every `sql.raw`).
 
-## Composite tenant foreign keys (#21)
+## Composite tenant foreign keys (#19)
 
 Row-level security and query filters restrict reads, but a single-column foreign key still allows a child row in tenant 1 to point at a parent row in tenant 2. Include `tenant_id` in both the parent's unique key and the child's foreign key:
 
@@ -160,7 +160,7 @@ create table tasks (
 - **Find:** Child tables carrying `tenant_id` (`account_id`, `org_id`) whose parent foreign key omits it, join tables between tenant-scoped parents missing `tenant_id`, and queries adding tenant filters to joins "as defense in depth".
 - **Clear:** Deliberate snapshots meant to survive a transfer, such as a billing record preserving who paid (Rule 2).
 
-## Postgres RLS (#22)
+## Postgres RLS (#20)
 
 Audit this section only where the schema enables RLS; see the PostgreSQL manual's ["Row Security Policies"](https://www.postgresql.org/docs/current/ddl-rowsecurity.html) for policy evaluation rules. Transaction-scoped `SET LOCAL` isolates the tenant across pooled connections, provided trusted server code sets it in every transaction and connects without superuser or `BYPASSRLS` privileges:
 
@@ -226,7 +226,7 @@ Audit each write path against its table's policies:
 
 Isolating tenants into separate schemas shifts tenancy from `WHERE` clauses onto `search_path`:
 
-- **Schema naming:** Derive schema names from immutable tenant ids, never renameable slugs (#18), and never build schema names or `search_path` from request data (#20).
-- **Shared schemas:** A shared schema holding users, billing, or metadata still needs every row-level rule above. Writes spanning the shared schema and a tenant schema are still one unit of work (#23), even across separate pools.
+- **Schema naming:** Derive schema names from immutable tenant ids, never renameable slugs (#16), and never build schema names or `search_path` from request data (#18).
+- **Shared schemas:** A shared schema holding users, billing, or metadata still needs every row-level rule above. Writes spanning the shared schema and a tenant schema are still one unit of work (#21), even across separate pools.
 - **DDL and catalog scale:** Migrations acquire locks once per tenant schema, and catalog queries over all schemas grow with tenant count.
 - **Find:** `search_path` or `SET SCHEMA` built from request values, slug-based schema names, and cross-schema writes split across two clients.

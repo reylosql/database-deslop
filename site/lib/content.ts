@@ -12,7 +12,7 @@ export const DESLOP_REFS_BASE_URL = `${DESLOP_REPO_URL}/blob/main/skills/databas
  * How many numbered rules SKILL.md holds, as the page states it. `lib/loader.ts` fails the build when
  * the skill's count differs, so the page never goes stale.
  */
-export const RULE_COUNT = 37;
+export const RULE_COUNT = 33;
 
 /** The line under the landing page's title, and its description: docs.config.ts's. */
 export const TAGLINE = site.description!;

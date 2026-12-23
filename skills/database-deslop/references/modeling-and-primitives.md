@@ -10,9 +10,9 @@ Database constraints stop invalid writes that bypass application code, including
 4. [Polymorphism and owner columns (#4)](#polymorphism-and-owner-columns-4)
 5. [Foreign-key `ON DELETE` actions (#5)](#foreign-key-on-delete-actions-5)
 6. [Soft deletes (#6)](#soft-deletes-6)
-7. [Normal form, join tables, and keys (#8, #9)](#normal-form-join-tables-and-keys-8-9)
-8. [Database primitives (#10)](#database-primitives-10)
-9. [Dialect types and names (#11)](#dialect-types-and-names-11)
+7. [Normal form, join tables, and keys (#8)](#normal-form-join-tables-and-keys-8)
+8. [Database primitives (#9)](#database-primitives-9)
+9. [Dialect types and names (#10)](#dialect-types-and-names-10)
 
 ## Invariants in the schema (#1)
 
@@ -33,7 +33,7 @@ alter table invoices
 
 Common places where app-only invariants break:
 
-- **ORM middleware:** Prisma `$extends`, Sequelize hooks, and TypeORM subscribers run only on the client that registers them, skip bulk writes like `createMany`, and don't inspect raw SQL. Put rules in `UNIQUE`, `CHECK`, or foreign keys (using custom SQL migrations when the ORM DSL falls short: [migrations-and-ddl.md](migrations-and-ddl.md#custom-sql-migrations-12)).
+- **ORM middleware:** Prisma `$extends`, Sequelize hooks, and TypeORM subscribers run only on the client that registers them, skip bulk writes like `createMany`, and don't inspect raw SQL. Put rules in `UNIQUE`, `CHECK`, or foreign keys (using custom SQL migrations when the ORM DSL falls short: [migrations-and-ddl.md](migrations-and-ddl.md#custom-sql-migrations-11)).
 - **Fail-open guards and defaults:** Checking `if (kind !== "contract") return allow` lets every unknown value through, and permissive defaults like `is_admin DEFAULT true` grant access whenever a writer omits the column. Fail closed on unknown values, back them with `CHECK`, and default security flags to `false`.
 - **Write-time validation for batch casts:** If a cron casts a stored value (such as `AT TIME ZONE user_tz`), one invalid row breaks the whole batch. Validate it at write time with a `CHECK` or `BEFORE` trigger.
 - **Find:**
@@ -310,7 +310,7 @@ create trigger users_archive_delete
 - **Find:** `deleted_at`, `archived_at`, or `is_deleted` columns, plus their unique constraints and read queries.
 - **Clear:** Tables whose rows are never re-created and hold no personal data.
 
-## Normal form, join tables, and keys (#8, #9)
+## Normal form, join tables, and keys (#8)
 
 Replace comma-separated lists and numbered columns (`tag1`, `tag2`) with child or junction tables, reserving Postgres arrays for values that won't need foreign keys or attributes. Every new table needs a primary key so logical replication and tools have a default row identity — use a natural composite key when one fits instead of inventing a surrogate:
 
@@ -330,7 +330,7 @@ create index user_roles_role_id_idx on user_roles (role_id);
 - **Find:** New tables with no primary key, narrow auto-numbered keys outside SQLite, comma-separated lists in `text`, numbered columns, per-month/per-tenant tables (`events_2026_01`), join tables lacking a composite PK or unique pair, and UUIDv4 PKs on InnoDB.
 - **Clear:** SQLite `INTEGER PRIMARY KEY` columns, non-counter integer columns with bounded domains, and numbered columns modeling a fixed product cap on existing tables.
 
-## Database primitives (#10)
+## Database primitives (#9)
 
 Native indexes, exclusion constraints, triggers, and SQL functions hold under concurrency and bulk writes where ORM hooks fail.
 
@@ -402,7 +402,7 @@ $$;
 - **Find:** ORM hooks computing stored values (`$onUpdate`, `@BeforeUpdate`, `beforeSave`), triggers swallowing `exception when others`, and single-`select` `PL/pgSQL` functions.
 - **Clear:** Hooks that only fill defaults or format input, and triggers whose errors abort the write.
 
-## Dialect types and names (#11)
+## Dialect types and names (#10)
 
 Postgres type and naming rules follow the PostgreSQL wiki's ["Don't Do This"](https://wiki.postgresql.org/wiki/Don%27t_Do_This):
 

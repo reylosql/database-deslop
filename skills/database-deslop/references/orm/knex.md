@@ -4,7 +4,7 @@
 
 Raw SQL, transaction, filter, migration, and pooling checks for Knex.
 
-## Raw SQL and identifiers (#20)
+## Raw SQL and identifiers (#18)
 
 Concatenated strings and template literals passed to `knex.raw` splice straight into SQL. Bind values with `?`, and bind dynamic identifiers with `??` from a fixed allowlist:
 
@@ -21,7 +21,7 @@ Even though `??` quotes identifiers safely, passing an unvalidated request colum
 
 - **Find:** `knex.raw(` and `.whereRaw(` with a template literal or `+`.
 
-## Transactions (#23)
+## Transactions (#21)
 
 Route every query inside `knex.transaction(async (trx) => ...)` through `trx("table")` or `.transacting(trx)`:
 
@@ -30,7 +30,7 @@ Route every query inside `knex.transaction(async (trx) => ...)` through `trx("ta
 - **Bookshelf transactions:** Pass `{ transacting: trx }` on every model call. Avoid `edit` or `save` on a shared parent row (like a membership tier) inside a per-user transaction — `edit` locks the parent `FOR UPDATE` even when unchanged, serializing every user behind it (especially beside external API calls).
 - **Find:** `knex(` or `db(` inside a `trx` callback, and Bookshelf calls missing `transacting`.
 
-## Missing values (#19)
+## Missing values (#17)
 
 Knex 2 and 3 throw on an `undefined` binding, but these patterns still slip past that check:
 
@@ -39,14 +39,14 @@ Knex 2 and 3 throw on an `undefined` binding, but these patterns still slip past
 - **Partial updates:** Calling `update({ col: undefined })` drops that column instead of throwing.
 - **Outer ORMs:** MikroORM (`ignoreUndefinedInQuery`), Objection, and Bookshelf helpers can rewrite filters before Knex sees them; audit that outer layer's settings too.
 
-## Migrations (#13, #14)
+## Migrations (#12, #13)
 
 Verify both Knex's transaction mode and whether a custom runner sits on top:
 
 - **Transaction batching:** Running `knex.migrate.latest()` wraps all pending migrations in one transaction by default. If any file sets `export const config = { transaction: false }` (or `exports.config`), the whole batch switches to one transaction per file.
 - **Concurrent indexes:** Opt a `CREATE INDEX CONCURRENTLY` file out with `config.transaction = false`. Keep it to one statement and drop any `INVALID` index before rebuilding so re-runs stay safe.
-- **Locks and alternate runners:** Knex's lock table blocks concurrent deploys. Runners built on Knex can differ — for example, Ghost's `knex-migrator` runs without a transaction by default and reverts failures via `down()`, so read the runner before judging #13.
+- **Locks and alternate runners:** Knex's lock table blocks concurrent deploys. Runners built on Knex can differ — for example, Ghost's `knex-migrator` runs without a transaction by default and reverts failures via `down()`, so read the runner before judging #12.
 
-## Pools (#31)
+## Pools (#28)
 
 Knex pools connections with `tarn` and handles driver errors internally. Apply the `pg.Pool` guidance in [driver/pg.md](../driver/pg.md) to Knex's `pool` and `acquireConnectionTimeout` options.

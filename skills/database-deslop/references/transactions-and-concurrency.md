@@ -4,17 +4,17 @@ Most concurrency bugs come from two individually valid requests interleaving. Ex
 
 ## Contents
 
-1. [Transaction scope (#23)](#transaction-scope-23)
-2. [Guarded writes (#24)](#guarded-writes-24)
-3. [Checks inside the transaction (#25)](#checks-inside-the-transaction-25)
-4. [Set invariants and quotas (#26)](#set-invariants-and-quotas-26)
-5. [Find-or-create and upserts (#27)](#find-or-create-and-upserts-27)
-6. [Retries and idempotency (#28)](#retries-and-idempotency-28)
-7. [Queue claims and leases (#29)](#queue-claims-and-leases-29)
-8. [Side effects (#30)](#side-effects-30)
-9. [Pools, errors, and timeouts (#31)](#pools-errors-and-timeouts-31)
+1. [Transaction scope (#21)](#transaction-scope-21)
+2. [Guarded writes (#22)](#guarded-writes-22)
+3. [Checks inside the transaction (#22)](#checks-inside-the-transaction-22)
+4. [Set invariants and quotas (#23)](#set-invariants-and-quotas-23)
+5. [Find-or-create and upserts (#24)](#find-or-create-and-upserts-24)
+6. [Retries and idempotency (#25)](#retries-and-idempotency-25)
+7. [Queue claims and leases (#26)](#queue-claims-and-leases-26)
+8. [Side effects (#27)](#side-effects-27)
+9. [Pools, errors, and timeouts (#28)](#pools-errors-and-timeouts-28)
 
-## Transaction scope (#23)
+## Transaction scope (#21)
 
 A transaction covers only queries issued on its own handle. Writes on the outer `db` commit independently even when the transaction rolls back:
 
@@ -39,7 +39,7 @@ Recurring mistakes in transaction code:
 - **Find:** `transaction(async (tx` bodies referencing `db.`, `prisma.`, `pool.`, or `.run(pool`; `$transaction(async () =>`; helpers calling `transaction(` inside a caller's transaction; and `forEach(async`.
 - **Clear:** A verified tripwire rejecting outer handles inside transactions. Reads on the outer handle don't break atomicity, though they take a second connection.
 
-## Guarded writes (#24)
+## Guarded writes (#22)
 
 Under Postgres `READ COMMITTED`, values read by an earlier `SELECT` can change before `UPDATE` runs; only predicates in the `UPDATE`'s own `WHERE` re-evaluate against the latest row ([PostgreSQL manual, §13.2.1](https://www.postgresql.org/docs/current/transaction-iso.html#XACT-READ-COMMITTED)).
 
@@ -82,7 +82,7 @@ returning user_id;
 - **Find:** Reading `status`, `balance`, `count`, or `version` then writing unguarded; `waitUntil(`/`after(` deleting tokens; `findFirst` followed by `delete`/`update` by id; TOTP checks storing no last-used step; and password checks outside the transaction updating by id inside.
 - **Clear:** Writes whose `WHERE` carries the precondition, and single-writer locked crons.
 
-## Checks inside the transaction (#25)
+## Checks inside the transaction (#22)
 
 A permission, lock, or existence check run before `BEGIN` (or on the outer handle) goes stale before the write lands. Take the writers' lock and run the check on `tx`:
 
@@ -100,9 +100,9 @@ await db.transaction(async (tx) => {
 - **Find:** `assert*`, `check*`, `can*`, `ensure*`, `*Allowed`, `*Blocked`, or `*Reason` called before `transaction(` or on the outer client; auth hooks (Better Auth `databaseHooks.session.create.before`, Auth.js `signIn`) reading flags changed by admin transactions; and session revocation missing on reactivation.
 - **Clear:** Checks backed by a schema constraint the write itself triggers (like a foreign key), and monotone flags that only move from refused to allowed (verify and name every writer).
 
-## Set invariants and quotas (#26)
+## Set invariants and quotas (#23)
 
-Invariants like "no overlapping bookings" or "at most N per hour" span a set of rows, so an unlocked `COUNT(*)` followed by `INSERT` races. Use an exclusion constraint for overlapping ranges ([modeling-and-primitives.md](modeling-and-primitives.md#database-primitives-10)), or take a transaction-scoped advisory lock before counting:
+Invariants like "no overlapping bookings" or "at most N per hour" span a set of rows, so an unlocked `COUNT(*)` followed by `INSERT` races. Use an exclusion constraint for overlapping ranges ([modeling-and-primitives.md](modeling-and-primitives.md#database-primitives-9)), or take a transaction-scoped advisory lock before counting:
 
 ```sql
 begin;
@@ -119,7 +119,7 @@ commit;
 - **Find:** `count(` or `.length` checked against a cap before an unlocked insert, and insert-then-count in one MySQL transaction.
 - **Clear:** Exclusion constraints, unique indexes, and counter-row `UPDATE ... WHERE used < cap`.
 
-## Find-or-create and upserts (#27)
+## Find-or-create and upserts (#24)
 
 Every `findOrCreate`, `connectOrCreate`, `upsert`, and check-then-insert dedupe requires a `UNIQUE` constraint — a plain index lets concurrent first deliveries both pass the check and double-insert. Insert atomically in one round trip:
 
@@ -138,7 +138,7 @@ returning id;
 - **Find:** `findFirst`/`select ... limit 1` followed by `create`/`insert` without a `UNIQUE` index in schema or migrations; dedupe loops using `INSERT OR REPLACE`, `REPLACE INTO`, or ORM `save` upserts.
 - **Clear:** Unique indexes declared in raw SQL migrations (plain indexes don't count).
 
-## Retries and idempotency (#28)
+## Retries and idempotency (#25)
 
 Retry whole transactions with bounded backoff and jitter — never a single statement inside an aborted transaction:
 
@@ -168,7 +168,7 @@ await db.transaction(async (tx) => {
 - **Find:** Catch-all retry wrappers around transactions, and idempotency records stored after the effect commits.
 - **Clear:** Retrying read-only queries, or single statements idempotent by construction (such as upserts to fixed values).
 
-## Queue claims and leases (#29)
+## Queue claims and leases (#26)
 
 Claim a job atomically in one statement with a lease so a crashed worker's job can be reclaimed:
 
@@ -217,7 +217,7 @@ Queue and cron pitfalls beyond the SQL claim:
   - leases shorter than worst-case handler duration, unguarded crons, `ON DELETE SET NULL`/`CASCADE` on lease columns, lock tables never comparing expiry with `now()`, and background jobs bumping client epochs
 - **Clear:** Single-statement leased claims with fenced completions, and queue libraries audited at their lockfile-pinned version.
 
-## Side effects (#30)
+## Side effects (#27)
 
 Keep external HTTP calls (Stripe, email, LLMs) out of database transactions — they hold connections and row locks across network latency, and can't roll back if the transaction aborts. Never send webhooks or emails before the write they announce commits:
 
@@ -239,7 +239,7 @@ Handle post-commit work safely:
   - ORM `edit`/`save` on a shared parent row (tier, plan, workspace) inside a per-user transaction beside external calls
 - **Clear:** Locks held across one bounded non-overlapping external call (token refresh, external state sync).
 
-## Pools, errors, and timeouts (#31)
+## Pools, errors, and timeouts (#28)
 
 Check connection lifecycle, timeouts, and TLS on every database entry point:
 

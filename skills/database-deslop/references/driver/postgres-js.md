@@ -4,7 +4,7 @@
 
 Raw SQL, decoding, and pooler checks for postgres.js.
 
-## Raw SQL and transactions (#20, #23)
+## Raw SQL and transactions (#18, #21)
 
 Tagged templates bind values as parameters, while `sql.unsafe(...)` splices text directly into SQL. Inside `sql.begin()`, route every query through `tx`, and release reserved connections in `finally`:
 
@@ -34,7 +34,7 @@ Decoding behaviors to verify when reading raw `postgres.js` results:
 - **Zoneless timestamps:** Raw `postgres.js` parses `timestamp` (OID 1114) in the process's local time zone, while Drizzle parses it as UTC, so raw and ORM reads can disagree.
 - **Disabled type fetches:** Setting `fetch_types: false` skips the startup type lookup (sometimes needed behind poolers), which strips array element types. An array parameter like `where id = any(${ids})` can then fail with `22P02` unless cast explicitly (`${ids}::bigint[]`).
 
-## Connections and poolers (#31)
+## Connections and poolers (#28)
 
 Match prepared statements and startup parameters to the pooler in front of Postgres:
 

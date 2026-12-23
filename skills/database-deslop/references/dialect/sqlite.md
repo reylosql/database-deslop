@@ -4,7 +4,7 @@
 
 SQLite, D1, and libSQL equivalents for the core schema, migration, concurrency, and query rules.
 
-## Modeling (#2, #3, #4, #10, #11)
+## Modeling (#2, #3, #4, #9, #10)
 
 SQLite's permissive defaults need explicit table options, null-safe JSON checks, and column-scoped triggers.
 
@@ -64,7 +64,7 @@ begin
 end;
 ```
 
-## Migrations (#13)
+## Migrations (#12)
 
 Altering column types, adding `STRICT`, or modifying constraints usually requires rebuilding the table:
 
@@ -73,7 +73,7 @@ Altering column types, adding `STRICT`, or modifying constraints usually require
 3. Recreate every index, trigger, and view tied to the table.
 4. Run `PRAGMA foreign_key_check` before committing and roll back if it returns any rows.
 
-## Transactions and connections (#23, #24, #27, #31)
+## Transactions and connections (#21, #22, #24, #28)
 
 Account for SQLite's single-writer locking and connection-scoped pragmas:
 
@@ -84,14 +84,14 @@ Account for SQLite's single-writer locking and connection-scoped pragmas:
 - **Hosted SQLite:** D1 has no interactive transactions (use `batch()`); libSQL supports HTTP transactions but prefers `batch([...], "write")` when no JS logic sits between statements.
 - **Job queues:** Claim atomically with `UPDATE jobs SET status = 'processing', claimed_at = ? WHERE status = 'pending' AND id IN (...) RETURNING`, fence completions and stale-lease resets on `(id, status, claimed_at)`, and never key a lease on a column an `ON DELETE SET NULL` foreign key can clear.
 
-## Queries (#32)
+## Queries (#29)
 
 Key SQLite query differences:
 
 - Write null-safe inequality as `status IS NOT 'archived'`.
 - Aggregating a `LEFT JOIN` with `json_group_array(json_object(...))` returns `[{"id":null}]` when a parent has no children; add `FILTER (WHERE p.id IS NOT NULL)` or move it into a correlated subquery.
 
-## Indexes (#35)
+## Indexes (#32)
 
 SQLite and libSQL check foreign-key lookups by effective collation and affinity, not just by column name:
 

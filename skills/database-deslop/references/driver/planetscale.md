@@ -4,11 +4,11 @@
 
 Deploy-request, foreign-key, and HTTP driver checks for PlanetScale MySQL on Vitess.
 
-## Deploy-request migrations (#13, #15)
+## Deploy-request migrations (#12, #14)
 
 Load [dialect/mysql.md](../dialect/mysql.md) alongside this pack. On PlanetScale's branch workflow, schema changes go to a development branch (often via `prisma db push`) and reach production through online deploy requests:
 
-- **Versioned deploys:** Applying `db push` to a dev branch and merging via deploy request is versioned and does not violate #15.
+- **Versioned deploys:** Applying `db push` to a dev branch and merging via deploy request is versioned and does not violate #14.
 - **Reviewing DDL:** Repositories on this flow may have no migration files; review the deploy request's DDL and record its id, or note that the repo doesn't expose it.
 - **SQL-only objects:** Custom `CHECK` constraints and generated columns added in deploy requests are not recreated by `db push` on dev or CI branches, so assert them in CI.
 
@@ -16,7 +16,7 @@ Load [dialect/mysql.md](../dialect/mysql.md) alongside this pack. On PlanetScale
 
 Prisma setups on PlanetScale often set `relationMode = "prisma"`, which emits no database foreign keys — referential actions run only through Prisma Client deletes, so raw SQL or other clients can orphan rows. Report `relationMode = "prisma"` once at the datasource, require an index on every relation scalar, and check whether the database has PlanetScale's foreign-key support enabled before recommending SQL foreign keys.
 
-## HTTP driver (#7, #23)
+## HTTP driver (#7, #21)
 
 Each `execute()` call is its own HTTP request and transaction. Group related writes in `conn.transaction()`, and parse `DATETIME` strings as UTC explicitly:
 

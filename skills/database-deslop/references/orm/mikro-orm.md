@@ -4,15 +4,15 @@
 
 Configuration, entity manager, optimistic lock, and migration checks for MikroORM.
 
-## Query and flush settings (#19, #23, #36)
+## Query and flush settings (#17, #21, #33)
 
 Read the ORM configuration first, because these settings change what queries and flushes do:
 
 - **`ignoreUndefinedInQuery: true`:** Drops `undefined` filter keys at every depth across `find`, `count`, `nativeUpdate`, `nativeDelete`, and `qb.where`. If an update or delete helper attaches `WHERE` only when filters remain, a missing scope mutates the whole table.
 - **`implicitTransactions: false`:** Makes multi-statement `flush()` calls outside an explicit transaction non-atomic.
-- **`loadStrategy`:** Defaults to `JOINED` in 6.x (and `SELECT_IN` in 5.x), which multiplies rows on sibling to-many `populate` calls (#37). Use `BALANCED` to join to-one relations while loading to-many relations separately.
+- **`loadStrategy`:** Defaults to `JOINED` in 6.x (and `SELECT_IN` in 5.x), which multiplies rows on sibling to-many `populate` calls (#33). Use `BALANCED` to join to-one relations while loading to-many relations separately.
 
-## Entity managers (#23)
+## Entity managers (#21)
 
 Fork one `EntityManager` per request with `RequestContext.create()`, and route every transactional call through `txEm`:
 
@@ -31,14 +31,14 @@ MikroORM 5 and later refuse direct calls on the root `orm.em` unless `allowGloba
 - **Find:** `allowGlobalContext: true`, the outer `em` inside an `em.transactional` callback, and `await em.flush()` inside a `for` loop (one round trip and partial commit per iteration).
 - **Clear:** Calls on `orm.em` inside a request path wrapped by `RequestContext` middleware.
 
-## Optimistic locks (#24)
+## Optimistic locks (#22)
 
 Neither `@Property({ version: true })` nor `concurrencyCheck: true` catches a stale client payload unless the update checks the version the client actually read. Verify it with `em.findOne(Entity, id, { lockMode: LockMode.OPTIMISTIC, lockVersion })`, or with a conditional `UPDATE ... WHERE version = ?`.
 
-## Migrations (#12, #13, #15)
+## Migrations (#11, #12, #14)
 
 Check boot-time schema sync, migrator transactions, and entity constraints:
 
 - **Boot-time sync:** Never run `orm.schema.updateSchema()` on a production startup path; it alters the live schema from entity definitions on every boot.
 - **Migrator transactions:** Defaults to one transaction around all pending migrations (`allOrNothing: true`), or one per file with `allOrNothing: false`. A migration returning `isTransactional(): false` runs on a separate connection outside the batch; ship `CONCURRENTLY` migrations alone or set `allOrNothing: false`. The migrator takes no lock, so concurrent deploys can collide.
-- **Entity constraints:** Use `@Check(...)` and `@Property({ generated: ... })` in entities when a repository forbids hand-written migrations (#12).
+- **Entity constraints:** Use `@Check(...)` and `@Property({ generated: ... })` in entities when a repository forbids hand-written migrations (#11).

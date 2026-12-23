@@ -4,7 +4,7 @@
 
 Timeout, integer precision, and transaction checks for Node's built-in SQLite module.
 
-## Busy timeouts (#31)
+## Busy timeouts (#28)
 
 Connections enable foreign keys by default, but `timeout` defaults to 0, so a second writer fails immediately with `SQLITE_BUSY`. Set a busy timeout when opening `DatabaseSync` (or run `PRAGMA busy_timeout`):
 
@@ -28,7 +28,7 @@ const stmt = db.prepare("select id from events where id = ?");
 stmt.setReadBigInts(true);
 ```
 
-## Transactions and raw SQL (#20, #23, #24)
+## Transactions and raw SQL (#18, #21, #22)
 
 Because `DatabaseSync` has no transaction helper, wrap writes in `BEGIN IMMEDIATE`, `COMMIT`, and `ROLLBACK`, and bind values with `?` or named parameters:
 

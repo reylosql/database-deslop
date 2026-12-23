@@ -96,7 +96,7 @@ In an audit, tables and migrations added in a diff must pass every rule. Existin
 
 ## Rules
 
-Rules 8–11 apply in design mode and to schema a diff adds; the rest apply to all code in scope.
+Rules 8–10 apply in design mode and to schema a diff adds; the rest apply to all code in scope.
 
 ### Schema & modeling
 
@@ -107,48 +107,44 @@ Rules 8–11 apply in design mode and to schema a diff adds; the rest apply to a
 5. Choose every `ON DELETE` deliberately
 6. Judge soft deletes by what they break
 7. Decode values losslessly at the driver boundary
-8. Enforce First Normal Form
-9. Declare unique join pairs and increasing keys
-10. Prefer database primitives over ORM hooks
-11. Use sound dialect types and `snake_case` names
+8. Normalize repeating data and give every table a sound key
+9. Prefer database primitives over ORM hooks
+10. Use sound dialect types and `snake_case` names
 
 ### Migrations & DDL
 
-12. Write in SQL what the ORM can't declare
-13. Read every pending migration's SQL
-14. Build indexes and constraints without blocking writes
-15. Change schema only through versioned, immutable migrations
-16. Test against production's engine
+11. Write in SQL what the ORM can't declare
+12. Read every pending migration's SQL
+13. Build indexes and constraints without blocking writes
+14. Change schema only through versioned, immutable migrations
+15. Test against production's engine
 
 ### Access & tenancy
 
-17. Authorize every id a request names
-18. Resolve tenants from immutable ids
-19. Never let a missing value widen a query
-20. Parameterize every raw-SQL entry point
-21. Put the tenant in child foreign keys
-22. Harden Postgres RLS, views, and `SECURITY DEFINER`
+16. Authorize every id and resolve tenants immutably
+17. Never let a missing value widen a query
+18. Parameterize every raw-SQL entry point
+19. Put the tenant in child foreign keys
+20. Harden Postgres RLS, views, and `SECURITY DEFINER`
 
 ### Transactions & concurrency
 
-23. Run each unit of work in one transaction on one connection
-24. Guard state changes in the write itself
-25. Run checks inside the transaction they guard
-26. Serialize set invariants and quotas
-27. Back find-or-create with unique constraints
-28. Retry only what is safe to retry
-29. Claim queue work atomically and fence leases
-30. Keep side effects after the durable write
-31. Share pools, handle errors, and set timeouts
+21. Run each unit of work in one transaction on one connection
+22. Run guards and preconditions inside the write's transaction
+23. Serialize set invariants and quotas
+24. Back find-or-create with unique constraints
+25. Retry only what is safe to retry
+26. Claim queue work atomically and fence leases
+27. Keep side effects after the durable write
+28. Share pools, handle errors, and set timeouts
 
 ### Queries & scale
 
-32. Avoid `NULL` and range traps in predicates
-33. Keep indexed columns bare, and escape `LIKE` wildcards
-34. Bound every list and page by keyset
-35. Index the joins and filters you run
-36. Keep round trips constant as data grows
-37. Split sibling-collection Cartesian joins
+29. Avoid `NULL` and range traps in predicates
+30. Keep indexed columns bare, and escape `LIKE` wildcards
+31. Bound every list and page by keyset
+32. Index the joins and filters you run
+33. Avoid N+1 loops and Cartesian multi-joins
 
 <br />
 

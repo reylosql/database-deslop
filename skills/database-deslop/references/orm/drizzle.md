@@ -4,7 +4,7 @@
 
 Query, type-cast, transaction, and migration checks for Drizzle ORM and drizzle-kit.
 
-## Dropped `undefined` filters (#19)
+## Dropped `undefined` filters (#17)
 
 Drizzle drops `.where(undefined)` completely, and `and(undefined, undefined)` returns `undefined`. A missing tenant value turns a scoped write into a table-wide mutation:
 
@@ -19,7 +19,7 @@ Validate required scoping values before building the query, and keep at least on
 
 - **Find:** `.where(` fed by a ternary or helper that can return `undefined`, and `and(...conditions)` where every condition is optional on `.update()` or `.delete()`.
 
-## Type-only casts and raw SQL (#1, #7, #20)
+## Type-only casts and raw SQL (#1, #7, #18)
 
 Both `$type<T>()` and `` sql<T>`...` `` exist only in TypeScript: they emit no SQL constraint and perform no runtime conversion:
 
@@ -40,7 +40,7 @@ Unlike tagged templates, `sql.raw(input)` splices text straight into SQL; pick d
 - **Find:** `$type<`, `` sql<number> `` over `count(` or `sum(`, and `sql.raw(` with any non-literal argument.
 - **Clear:** Results wrapped in `Number(...)` or `.mapWith(Number)` where read.
 
-## Transactions (#23)
+## Transactions (#21)
 
 Run every query inside `db.transaction(async (tx) => ...)` through `tx`, and never swallow database errors without rethrowing or calling `tx.rollback()` (otherwise Drizzle commits prior statements):
 
@@ -48,7 +48,7 @@ Run every query inside `db.transaction(async (tx) => ...)` through `tx`, and nev
 - **HTTP drivers (`neon-http`, Cloudflare D1):** No interactive transactions exist; group atomic writes with `db.batch([...])`.
 - **SQLite write locks:** Pass `db.transaction(fn, { behavior: "immediate" })` whenever the callback reads before writing.
 
-## Row locks and upserts (#24, #27)
+## Row locks and upserts (#22, #24)
 
 Use `.for("update")` on `tx` to lock rows, or `.for("update", { skipLocked: true })` for queues. Handle conflict returns explicitly:
 
@@ -67,7 +67,7 @@ if (!row) {
 - **Conditional conflict updates:** Pass `setWhere` to `onConflictDoUpdate({ target, set, setWhere })` to claim stale rows without overwriting active ones.
 - **Partial unique indexes:** An untargeted `onConflictDoNothing()` matches any unique index or primary key. When targeting a partial unique index explicitly, pass the matching `targetWhere` (`where` in older versions) or Postgres throws `42P10`.
 
-## Migrations (#12, #13, #15)
+## Migrations (#11, #12, #14)
 
 Check which runner actually executes the generated SQL files before judging transaction scope ([migrations-and-ddl.md](../migrations-and-ddl.md#how-each-tool-runs-migrations)), since many projects run `drizzle-kit generate` with a custom apply script.
 
@@ -78,7 +78,7 @@ Check which runner actually executes the generated SQL files before judging tran
 - **SQLite table rebuilds:** Migrations from `drizzle-kit` wrap rebuilds in `PRAGMA foreign_keys=OFF` and `ON`, which do nothing inside `migrate()`'s open transaction and let `DROP TABLE` cascade into children. Disable `foreign_keys` on the runner connection before calling `migrate()` and run `PRAGMA foreign_key_check` afterward.
 - **Find:** `drizzle-kit push` in deploy scripts or CI, pending SQLite table rebuilds on referenced parents, and `COMMIT;` inside migration files.
 
-## Decoding and query shape (#7, #11, #36)
+## Decoding and query shape (#7, #10, #33)
 
 Check timestamp parsing whenever Drizzle shares a database with raw driver queries:
 

@@ -174,7 +174,6 @@ export function loadPackMarkdown(slug: string): string | null {
 export type LoadedDeslopIndex = {
   version: string;
   categories: DeslopCategory[];
-  skillMarkdown: string;
 };
 
 /** Parses the categories and their rules verbatim from `SKILL.md`. */
@@ -230,7 +229,6 @@ export function loadDeslopIndex(): LoadedDeslopIndex {
   return {
     version,
     categories,
-    skillMarkdown: rewriteSkillLinks(raw),
   };
 }
 
@@ -462,7 +460,6 @@ export async function loadPackPage(slug: string): Promise<ParsedPackPage | null>
     intro,
     blocks,
     toc,
-    rawMarkdown: rewritePackLinks(raw, 'markdown'),
     githubUrl: `${DESLOP_REFS_BASE_URL}/${pack.file}`,
     rawUrl: `/${pack.slug}.md`,
   };

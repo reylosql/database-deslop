@@ -16,9 +16,9 @@ import {
 } from '@/lib/content';
 import { Toc, TocMobile, type TocItem } from './toc';
 import {
-  CopyIcon,
-  copyText,
+  CopyButton,
   DeslopFooter,
+  ExternalArrow,
   HighlightedLines,
   RichText,
   RightArrow,
@@ -57,15 +57,11 @@ function RuleDiff({ example }: { example: HighlightedExample }) {
 export type LandingPageProps = {
   version: string;
   categories: DeslopCategory[];
-  skillMarkdown: string;
   examples: Record<number, HighlightedExample>;
 };
 
-export function LandingPage({ categories, skillMarkdown, examples }: LandingPageProps) {
-  const [copiedSkill, setCopiedSkill] = useState(false);
+export function LandingPage({ categories, examples }: LandingPageProps) {
   const [activeInstallId, setActiveInstallId] = useState(DESLOP_INSTALL_TABS[0]!.id);
-  const [copiedInstall, setCopiedInstall] = useState(false);
-  const [copiedUsage, setCopiedUsage] = useState(false);
 
   const activeInstall = DESLOP_INSTALL_TABS.find((t) => t.id === activeInstallId) ?? DESLOP_INSTALL_TABS[0]!;
 
@@ -81,24 +77,6 @@ export function LandingPage({ categories, skillMarkdown, examples }: LandingPage
     ],
     [categories],
   );
-
-  const handleCopySkill = () => {
-    void copyText(skillMarkdown);
-    setCopiedSkill(true);
-    setTimeout(() => setCopiedSkill(false), 1800);
-  };
-
-  const handleCopyInstall = () => {
-    void copyText(activeInstall.command);
-    setCopiedInstall(true);
-    setTimeout(() => setCopiedInstall(false), 1800);
-  };
-
-  const handleCopyUsage = () => {
-    void copyText(DESLOP_USAGE_PROMPTS);
-    setCopiedUsage(true);
-    setTimeout(() => setCopiedUsage(false), 1800);
-  };
 
   return (
     <div className="ds-root">
@@ -142,26 +120,24 @@ export function LandingPage({ categories, skillMarkdown, examples }: LandingPage
                 <div>
                   <dt>Source</dt>
                   <dd>
-                    <a href="/index.md">Markdown</a>
+                    <a href="/index.md" rel="noreferrer noopener" target="_blank">
+                      Markdown
+                    </a>
                   </dd>
                 </div>
               </dl>
 
               <div className="ds-actions">
-                <button
-                  type="button"
+                <a
                   className="ds-btn-primary"
-                  onClick={handleCopySkill}
-                  data-copy-skill=""
+                  href="/index.md"
+                  rel="noreferrer noopener"
+                  target="_blank"
+                  data-view-markdown=""
                 >
-                  <CopyIcon done={copiedSkill} className="ds-btn-icon" />
-                  <span className="ds-btn-swap">
-                    <span data-shown={!copiedSkill || undefined}>Copy for your agent</span>
-                    <span data-shown={copiedSkill || undefined} aria-live="polite">
-                      Copied ✓
-                    </span>
-                  </span>
-                </button>
+                  <span>View as Markdown</span>
+                  <ExternalArrow className="ds-btn-ext-icon" />
+                </a>
               </div>
             </header>
 
@@ -194,7 +170,6 @@ export function LandingPage({ categories, skillMarkdown, examples }: LandingPage
                         className={selected ? 'ds-install-tab ds-install-tab-active' : 'ds-install-tab'}
                         onClick={() => {
                           setActiveInstallId(tab.id);
-                          setCopiedInstall(false);
                         }}
                       >
                         {tab.label}
@@ -204,15 +179,12 @@ export function LandingPage({ categories, skillMarkdown, examples }: LandingPage
                 </div>
                 <div className="ds-install-cmd-row">
                   <code className="ds-install-cmd">{activeInstall.command}</code>
-                  <button
-                    type="button"
+                  <CopyButton
+                    text={activeInstall.command}
                     className="ds-install-copy"
-                    onClick={handleCopyInstall}
-                    aria-label="Copy install command"
-                  >
-                    <CopyIcon done={copiedInstall} className="ds-pack-icon" />
-                    <span>{copiedInstall ? 'Copied' : 'Copy'}</span>
-                  </button>
+                    ariaLabel="Copy install command"
+                    resetKey={activeInstall.id}
+                  />
                 </div>
                 <p className="ds-install-note">{activeInstall.note}</p>
               </div>
@@ -220,14 +192,11 @@ export function LandingPage({ categories, skillMarkdown, examples }: LandingPage
               <div className="ds-usage">
                 <div className="ds-usage-head">
                   <span className="ds-usage-label">Example prompts</span>
-                  <button
-                    type="button"
+                  <CopyButton
+                    text={DESLOP_USAGE_PROMPTS}
                     className="ds-usage-copy"
-                    onClick={handleCopyUsage}
-                  >
-                    <CopyIcon done={copiedUsage} className="ds-pack-icon" />
-                    <span>{copiedUsage ? 'Copied' : 'Copy'}</span>
-                  </button>
+                    ariaLabel="Copy example prompts"
+                  />
                 </div>
                 <pre className="ds-usage-pre">
                   <code>{DESLOP_USAGE_PROMPTS}</code>

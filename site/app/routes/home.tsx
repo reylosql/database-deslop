@@ -12,7 +12,6 @@ export async function loader() {
   return {
     version: index.version,
     categories: index.categories,
-    skillMarkdown: index.skillMarkdown,
     examples,
   };
 }
@@ -47,7 +46,6 @@ export default function Home({ loaderData }: Route.ComponentProps<typeof loader>
     <LandingPage
       version={loaderData.version}
       categories={loaderData.categories}
-      skillMarkdown={loaderData.skillMarkdown}
       examples={loaderData.examples}
     />
   );

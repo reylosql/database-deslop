@@ -102,7 +102,6 @@ export type ParsedPackPage = {
   intro: string;
   blocks: PackDocBlock[];
   toc: PackTocItem[];
-  rawMarkdown: string;
   githubUrl: string;
   rawUrl: string;
 };

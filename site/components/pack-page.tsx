@@ -1,6 +1,5 @@
 'use client';
 
-import { useState } from 'react';
 import {
   DESLOP_PACK_GROUP_LABELS,
   DESLOP_PACK_GROUP_ORDER,
@@ -14,8 +13,6 @@ import {
 import { Toc, TocMobile, type TocItem } from './toc';
 import {
   BackArrow,
-  CopyIcon,
-  copyText,
   DeslopFooter,
   ExternalArrow,
   HighlightedLines,
@@ -142,7 +139,6 @@ function parseVerified(raw: string, stripDialects: boolean): { date: string | nu
 }
 
 export function PackPage({ data }: { data: ParsedPackPage }) {
-  const [copiedPack, setCopiedPack] = useState(false);
   const isToolPack = data.pack.group === 'orm' || data.pack.group === 'driver';
   const { date: verifiedDate, target: verifiedTarget } = parseVerified(data.verified, isToolPack);
 
@@ -152,12 +148,6 @@ export function PackPage({ data }: { data: ParsedPackPage }) {
     url: item.url,
     depth: item.depth,
   }));
-
-  const handleCopyPack = () => {
-    void copyText(data.rawMarkdown);
-    setCopiedPack(true);
-    setTimeout(() => setCopiedPack(false), 1800);
-  };
 
   return (
     <div className="ds-root">
@@ -213,26 +203,24 @@ export function PackPage({ data }: { data: ParsedPackPage }) {
                 <div>
                   <dt>Source</dt>
                   <dd>
-                    <a href={data.rawUrl}>Markdown</a>
+                    <a href={data.rawUrl} rel="noreferrer noopener" target="_blank">
+                      Markdown
+                    </a>
                   </dd>
                 </div>
               </dl>
 
               <div className="ds-actions">
-                <button
-                  type="button"
+                <a
                   className="ds-btn-primary"
-                  onClick={handleCopyPack}
-                  data-copy-pack={data.pack.slug}
+                  href={data.rawUrl}
+                  rel="noreferrer noopener"
+                  target="_blank"
+                  data-view-markdown={data.pack.slug}
                 >
-                  <CopyIcon done={copiedPack} className="ds-btn-icon" />
-                  <span className="ds-btn-swap">
-                    <span data-shown={!copiedPack || undefined}>Copy pack for your agent</span>
-                    <span data-shown={copiedPack || undefined} aria-live="polite">
-                      Copied ✓
-                    </span>
-                  </span>
-                </button>
+                  <span>View as Markdown</span>
+                  <ExternalArrow className="ds-btn-ext-icon" />
+                </a>
 
                 <span className="ds-actions-sep" aria-hidden="true" />
 

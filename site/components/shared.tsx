@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, type CSSProperties, type ReactNode, useEffect, useState } from 'react';
+import { Fragment, type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useTheme } from 'darjeeling/components';
 import { DESLOP_REPO_URL, type CodeLine } from '@/lib/content';
@@ -230,6 +230,69 @@ export function CopyIcon({ done, className }: { done: boolean; className?: strin
       <rect x="5.25" y="5.25" width="8.5" height="8.5" rx="1.75" />
       <path d="M10.75 5.25v-1.5a1.5 1.5 0 0 0-1.5-1.5h-5.5a1.5 1.5 0 0 0-1.5 1.5v5.5a1.5 1.5 0 0 0 1.5 1.5h1.5" />
     </svg>
+  );
+}
+
+export function CopyButton({
+  text,
+  className,
+  iconClassName = 'ds-pack-icon',
+  ariaLabel,
+  resetKey,
+}: {
+  text: string;
+  className: string;
+  iconClassName?: string;
+  ariaLabel?: string;
+  resetKey?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setCopied(false);
+  }, [resetKey]);
+
+  useEffect(
+    () => () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    },
+    [],
+  );
+
+  const handleClick = () => {
+    void copyText(text);
+    setCopied(true);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      setCopied(false);
+    }, 1800);
+  };
+
+  return (
+    <button
+      type="button"
+      className={className}
+      onClick={handleClick}
+      aria-label={ariaLabel}
+      data-copied={copied ? 'true' : undefined}
+    >
+      <span className="ds-copy-swap">
+        <span className="ds-copy-state" data-shown={!copied || undefined}>
+          <CopyIcon done={false} className={iconClassName} />
+          <span>Copy</span>
+        </span>
+        <span className="ds-copy-state" data-shown={copied || undefined} aria-live="polite">
+          <CopyIcon done={true} className={iconClassName} />
+          <span>Copied</span>
+        </span>
+      </span>
+    </button>
   );
 }
 

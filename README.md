@@ -34,7 +34,7 @@
 <br />
 
 <p align="center">
-  <img src="assets/schema-diff.png" width="900" alt="Unified SQL diff replacing schema slop with database-enforced invariants" />
+  <img src="assets/schema-diff.png" width="900" alt="SQL diff of an orders table: timestamptz instead of timestamp, is_paid and total_cents as generated columns, and foreign keys with a check instead of target_type and target_id" />
 </p>
 
 <br />

@@ -39,35 +39,23 @@
 
 <br />
 
-Coding agents usually enforce data rules in TypeScript, but bulk updates, raw queries, and other clients bypass application code. This skill has your agent put those rules in the database instead and audit existing schemas, migrations, and queries.
-
-It covers:
-
-- Modeling: invariants in SQL, single source of truth, polymorphic owners, `ON DELETE` actions, and database primitives over ORM hooks
-- Migrations: non-blocking Postgres indexes and constraints, reviewing pending migrations, and dev databases that match production
-- Access and tenancy: ids scoped to the session, tenants resolved by immutable ids, composite tenant foreign keys, and hardened Postgres RLS
-- Concurrency: guarded writes, safe retries, fenced queue claims, and side effects after commit
-- Queries and scale: lossless driver decoding, `NULL`-safe predicates, bounded lists and keyset pagination, foreign-key indexes, and round trips that stay constant as data grows
-
-Audit reports mark each finding `(confirmed)` or `(lead)` and give the smallest fix that fits the project's stack. Packs for an ORM, driver, or runtime load only when the repository uses it. The skill is plain Markdown, with no executable code.
+A carefully curated list of 33 rules and best practices for schema modeling, migration safety, and query performance. Plus extension packs for major ORMs (Prisma, Drizzle, Kysely, Reylo, etc) and dialects (MySQL, SQLite).
 
 <br />
 
 ## Install
 
-Install with the Skills CLI:
-
 ```sh
 npx skills add reylosql/database-deslop
 ```
 
-In Claude Code, install the marketplace plugin:
+In Claude Code:
 
 ```text
 /plugin install database-deslop --marketplace reylosql/database-deslop
 ```
 
-Or copy the skill directory directly with `degit`:
+With `degit`:
 
 ```sh
 npx degit reylosql/database-deslop/skills/database-deslop .agents/skills/database-deslop
@@ -77,26 +65,32 @@ npx degit reylosql/database-deslop/skills/database-deslop .agents/skills/databas
 
 ## Usage
 
-Ask your agent to review a branch diff, audit an existing codebase, or design new tables:
+Just give your agent the link and ask for an audit:
 
 ```text
-# PR or branch diff review
-Audit the schema, migrations, and queries in this branch diff with database-deslop.
-
-# Full codebase audit
-Audit this codebase's database layer with database-deslop and prioritize confirmed defects.
-
-# Schema design
-Design the billing and webhook tables with database-deslop, including accept and reject SQL fixtures.
+Audit this codebase's database layer with https://dbdeslop.com
 ```
 
-In an audit, tables and migrations added in a diff must pass every rule. Existing schema is checked only against rules whose violations are bugs, not design choices. Each report ends with a coverage ledger showing what was and wasn't checked. In design mode, the agent pairs each invariant with accept and reject SQL fixtures to run on a scratch database matching production's engine.
+Or with the skill installed:
+
+```text
+# Review a branch
+Audit the schema, migrations, and queries in this branch with database-deslop.
+
+# Audit everything
+Audit this codebase's database layer with database-deslop.
+
+# Design a schema
+Design the billing and webhook tables with database-deslop.
+```
+
+Audits are read-only.
 
 <br />
 
 ## Rules
 
-Rules 8–10 apply in design mode and to schema a diff adds; the rest apply to all code in scope.
+Rules 8–10 are only for new tables and columns.
 
 ### Schema & modeling
 
@@ -160,27 +154,12 @@ Rules 8–10 apply in design mode and to schema a diff adds; the rest apply to a
 
 <br />
 
-## Repository layout
-
-| File | Contents |
-| --- | --- |
-| [`skills/database-deslop/SKILL.md`](skills/database-deslop/SKILL.md) | Audit and design workflow and rule list |
-| [`skills/database-deslop/references/`](skills/database-deslop/references/) | Core reference guides and extension packs for each ORM, driver, dialect, and platform |
-| [`scripts/validate.mjs`](scripts/validate.mjs) | Repository, link, and guardrail validator with no external dependencies |
-| [`tests/sql_fixtures.mjs`](tests/sql_fixtures.mjs) | Executable accept and reject SQL fixtures for Postgres, MySQL, and SQLite |
-
-<br />
-
-## Verification
-
-Both scripts run in plain Node with no dependencies:
+## Development
 
 ```sh
-node scripts/validate.mjs
-node tests/sql_fixtures.mjs
+node scripts/validate.mjs     # links, rule numbers, and packs
+node tests/sql_fixtures.mjs   # the SQL, on Postgres, MySQL, and SQLite
 ```
-
-CI runs the live SQL fixtures against Postgres 14 and 18, MySQL 8.4, and SQLite.
 
 <br />
 

@@ -76,7 +76,7 @@ Check these datasource, client, and schema-wide settings once per repository:
 - **`relationMode = "prisma"`:** Emits no database foreign keys (common on PlanetScale/Vitess), so raw SQL and other clients leave orphans. Require `@@index` on every relation scalar and report the setting once at the datasource.
 - **Multi-file schemas:** Search for `generator` and `datasource` across `prisma/schema/*.prisma` instead of assuming one `schema.prisma`.
 - **Timestamps:** Prisma maps `DateTime` to zoneless `timestamp(3)` on Postgres unless declared `@db.Timestamptz(3)`, and to `DATETIME(3)` on MySQL. Flag missing `@db.Timestamptz` on new columns in a diff, not on existing tables.
-- **Pool sizing:** Configured via `connection_limit` and `pool_timeout` in the database URL, not a `max` option.
+- **Pool sizing:** Prisma 6 reads `connection_limit` and `pool_timeout` from the database URL. Prisma 7 ignores those and takes the driver adapter's own options, such as `max` and `connectionTimeoutMillis` for `@prisma/adapter-pg`, which waits forever for a connection unless you set the second.
 - **Query extensions:** Rules in `$extends` run only on the client that registers them and only on intercepted operations ([modeling-and-primitives.md](../modeling-and-primitives.md#invariants-in-the-schema-1)).
 
 ## Decoding and query shape (#7, #33)

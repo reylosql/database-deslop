@@ -22,9 +22,9 @@ attachDatabasePool(pool);
 ```
 
 - **Supported pools:** Calling `attachDatabasePool(pool)` closes idle connections before suspension for `pg`, `mysql2`, `mariadb`, `mongodb`, `ioredis`, and `cassandra-driver`.
-- **Classic single-concurrency functions:** With Fluid compute off, each warm instance serves one request at a time. A `Pool({ max: 20 })` across 50 instances opens 1,000 connections. Keep module-scope `max` small, or connect through a pooler ([platform/pgbouncer.md](../platform/pgbouncer.md)).
-- **Timeouts and Prisma:** Keep each request to one checkout, and set `idleTimeoutMillis` and `connectionTimeoutMillis`. Size Prisma through `connection_limit` and `pool_timeout` in the URL; `max` applies to `pg` and `mysql2` only.
-- **Find:** Module-scope `pg` or `mysql2` pools on Fluid compute missing `attachDatabasePool`, large `max` values on classic functions without a pooler, and per-request `new Pool()` calls.
+- **Classic single-concurrency functions:** With Fluid compute off, each warm instance serves one request at a time. A `Pool({ max: 20 })` across 50 instances opens 1,000 connections. Keep the module-scope pool small, or connect through a pooler ([platform/pgbouncer.md](../platform/pgbouncer.md)).
+- **Pool settings:** Keep each request to one checkout, and set `idleTimeoutMillis` and `connectionTimeoutMillis` on `pg`. The size is `max` on `pg`, `connectionLimit` on `mysql2`, and `connection_limit` in the URL on Prisma 6. Prisma 7 takes its driver adapter's own options.
+- **Find:** Module-scope `pg` or `mysql2` pools on Fluid compute missing `attachDatabasePool`, large pools on classic functions without a pooler, and per-request `new Pool()` calls.
 
 ## Background work and `waitUntil` (#22, #27)
 

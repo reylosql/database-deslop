@@ -8,8 +8,8 @@ export default defineSite({
   name: 'Database Deslop',
   url: 'https://dbdeslop.com',
   repo: 'https://github.com/reylosql/database-deslop',
-  title: 'Database Deslop — Agent skill for SQL schemas and migrations',
-  description: 'An agent skill for auditing and designing SQL schemas, migrations, and TypeScript database layers on Postgres, MySQL, and SQLite.',
+  title: 'Database Deslop — Schema modeling, transactions, and migrations',
+  description: 'The 33 commandments of schema modeling, safe transactions, and sound migrations',
   /** The manifest's background and theme colour: the dark page's own (app/global.css). */
   color: '#0e0e0e',
 });

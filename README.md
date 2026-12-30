@@ -8,7 +8,7 @@
 <h1 align="center">Database Deslop</h1>
 
 <p align="center">
-  An agent skill for auditing and designing SQL schemas, migrations, and TypeScript database layers
+  The 33 commandments of schema modeling, safe transactions, and sound migrations
   <br />
   by <a href="https://github.com/reylosql">@reylosql</a>
 </p>

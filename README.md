@@ -156,7 +156,7 @@ Rules 8–10 apply in design mode and to schema a diff adds; the rest apply to a
 | ORMs & query layers | Prisma, Drizzle, Reylo, Kysely, Knex, TypeORM, Sequelize, MikroORM |
 | Drivers | `pg`, `postgres.js`, `mysql2`, `better-sqlite3`, `node:sqlite`, `@libsql/client`, `supabase-js`, PlanetScale |
 | Dialect packs | MySQL, SQLite |
-| Runtimes & poolers | Node serverless and Vercel Fluid compute, Bun, Cloudflare Workers & Hyperdrive, D1, Neon HTTP, PgBouncer, Next.js caching |
+| Platforms | Cloudflare, Vercel, Next.js, PgBouncer |
 
 <br />
 
@@ -165,7 +165,7 @@ Rules 8–10 apply in design mode and to schema a diff adds; the rest apply to a
 | File | Contents |
 | --- | --- |
 | [`skills/database-deslop/SKILL.md`](skills/database-deslop/SKILL.md) | Audit and design workflow and rule list |
-| [`skills/database-deslop/references/`](skills/database-deslop/references/) | Core reference guides and stack packs for each ORM, driver, dialect, and runtime |
+| [`skills/database-deslop/references/`](skills/database-deslop/references/) | Core reference guides and extension packs for each ORM, driver, dialect, and platform |
 | [`scripts/validate.mjs`](scripts/validate.mjs) | Repository, link, and guardrail validator with no external dependencies |
 | [`tests/sql_fixtures.mjs`](tests/sql_fixtures.mjs) | Executable accept and reject SQL fixtures for Postgres, MySQL, and SQLite |
 

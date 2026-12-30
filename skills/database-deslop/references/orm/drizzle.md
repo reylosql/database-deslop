@@ -1,4 +1,4 @@
-# Drizzle stack pack
+# Drizzle extension pack
 
 *Verified: 2026-12-14 (drizzle-orm 0.45 and drizzle-kit; Postgres, MySQL, and SQLite)*
 

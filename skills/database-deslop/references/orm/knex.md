@@ -1,4 +1,4 @@
-# Knex stack pack
+# Knex extension pack
 
 *Verified: 2026-12-12 (Knex 3.1 to 3.3; Postgres, MySQL, and SQLite)*
 

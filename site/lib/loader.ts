@@ -1,6 +1,6 @@
 // The skill's own Markdown, read at build time (and on each request under the dev server) from
 // `skills/database-deslop/` in this repository: SKILL.md for the landing page, `/index.md` and
-// `/llms.txt`, and each stack pack for its page and its `.md`. Only route loaders import this, so
+// `/llms.txt`, and each extension pack for its page and its `.md`. Only route loaders import this, so
 // `node:fs` and Shiki never reach the browser's bundle.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -22,8 +22,8 @@ import { highlightCodeBlock } from './highlight';
 
 const PACK_BY_FILE = new Map(DESLOP_PACKS.map((p) => [p.file, p]));
 
-/** The folders of `references/` whose files are stack packs, each with a page of its own. */
-const PACK_FOLDERS = ['orm', 'driver', 'dialect', 'runtime'] as const;
+/** The folders of `references/` whose files are extension packs, each with a page of its own. */
+const PACK_FOLDERS = ['orm', 'driver', 'dialect', 'platform'] as const;
 
 /** The skill's folder: the site runs from `site/`, the skill sits beside it under `skills/`. */
 function skillDir(): string {
@@ -47,7 +47,7 @@ function checkPacks(): void {
   const refs = path.join(skillDir(), 'references');
   for (const pack of DESLOP_PACKS) {
     if (!existsSync(path.join(refs, pack.file))) {
-      throw new Error(`lib/content.ts lists the stack pack ${pack.file}, which skills/database-deslop/references/ lacks`);
+      throw new Error(`lib/content.ts lists the extension pack ${pack.file}, which skills/database-deslop/references/ lacks`);
     }
   }
   for (const folder of PACK_FOLDERS) {
@@ -56,7 +56,7 @@ function checkPacks(): void {
     for (const name of readdirSync(dir)) {
       if (!name.endsWith('.md')) continue;
       if (!PACK_BY_FILE.has(`${folder}/${name}`)) {
-        throw new Error(`skills/database-deslop/references/${folder}/${name} is a stack pack with no entry in DESLOP_PACKS (lib/content.ts)`);
+        throw new Error(`skills/database-deslop/references/${folder}/${name} is an extension pack with no entry in DESLOP_PACKS (lib/content.ts)`);
       }
     }
   }
@@ -118,7 +118,7 @@ function stripInlineFormatting(text: string): string {
 
 /**
  * Rewrites relative `references/...` links in `SKILL.md` so `/index.md` and "Copy for your agent"
- * point at each stack pack's `.md` on this site and at GitHub for the core SQL guides.
+ * point at each extension pack's `.md` on this site and at GitHub for the core SQL guides.
  */
 function rewriteSkillLinks(raw: string): string {
   return raw.replace(/\]\(references\/([^)#\s]+)(#[^)\s]+)?\)/g, (_match, rel: string, hash: string | undefined) => {
@@ -132,7 +132,7 @@ function rewriteSkillLinks(raw: string): string {
 }
 
 /**
- * Rewrites relative `../...` links inside a stack pack's `.md` file.
+ * Rewrites relative `../...` links inside an extension pack's `.md` file.
  * - For `mode === 'markdown'` (`/<slug>.md` and the Copy button): sibling packs resolve to
  *   `<site>/<other>.md`, and core guides to their GitHub URLs.
  * - For `mode === 'html'` (the rendered `/<slug>` page): sibling packs resolve to `/<other>`
@@ -164,7 +164,7 @@ export function loadSkillMarkdown(): string {
   return rewriteSkillLinks(readCanonicalFile('SKILL.md'));
 }
 
-/** A stack pack's Markdown with absolute links, for `/<slug>.md`, `/llms.txt` and its Copy button. */
+/** An extension pack's Markdown with absolute links, for `/<slug>.md`, `/llms.txt` and its Copy button. */
 export function loadPackMarkdown(slug: string): string | null {
   const pack = findDeslopPack(slug);
   if (!pack) return null;
@@ -245,7 +245,7 @@ function finalizeCategory(title: string, rules: DeslopRule[]): DeslopCategory {
 }
 
 /**
- * Parses a stack pack's Markdown document into structured blocks with Shiki-highlighted
+ * Parses an extension pack's Markdown document into structured blocks with Shiki-highlighted
  * code fences and clean internal/external links.
  */
 export async function loadPackPage(slug: string): Promise<ParsedPackPage | null> {
@@ -256,7 +256,7 @@ export async function loadPackPage(slug: string): Promise<ParsedPackPage | null>
   const htmlReady = rewritePackLinks(raw, 'html');
   const lines = htmlReady.split(/\r?\n/);
 
-  let title = `${pack.label} stack pack`;
+  let title = `${pack.label} extension pack`;
   let verified = '';
   let intro = '';
   let idx = 0;

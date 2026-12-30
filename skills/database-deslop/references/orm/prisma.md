@@ -1,4 +1,4 @@
-# Prisma stack pack
+# Prisma extension pack
 
 *Verified: 2026-12-14 (Prisma 6 and 7; Postgres, MySQL, and SQLite)*
 

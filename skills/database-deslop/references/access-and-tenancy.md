@@ -48,13 +48,14 @@ returning id;
 
 Two adjacent surfaces can still leak scoped queries:
 
-- **Shared caches:** A cache in front of a scoped query leaks across tenants if its key omits the tenant id ([runtime/runtimes.md](runtime/runtimes.md)).
+- **Shared caches:** A cache in front of a scoped query leaks across tenants if its key omits the tenant id. Include the tenant (and user or role for private rows) in both cache keys and invalidation tags across Redis, server caches, and CDN routes, and never return tenant-scoped responses with `Cache-Control: public`. For Next.js `'use cache'` and `unstable_cache`, see [platform/nextjs.md](platform/nextjs.md).
 - **Device credentials:** Rows keyed by a device token (such as push notification endpoints) belong to whoever is signed in on that device now. Reassign the row when another user registers the same credential, delete it on sign-out, and don't rely on app-local state for whether notifications are enabled.
 - **Find:**
   - `where: { id`, `where id = $`, and `.where(eq(x.id, …))` in updates and deletes
   - tenant fields (`teamId`, `orgId`, `workspaceId`, `accountId`) in input schemas
+  - shared cache keys or `Cache-Control: public` on tenant-scoped responses
   - `unique (endpoint)` or `unique (token)` beside an owner column never cleared on sign-out
-- **Clear:** An earlier ownership check on the same id in the handler, authorizing middleware (tRPC `.use`, Nest guards, route loaders — read the middleware first), and server-derived ids from an already authorized parent.
+- **Clear:** An earlier ownership check on the same id in the handler, authorizing middleware (tRPC `.use`, Nest guards, route loaders — read the middleware first), server-derived ids from an already authorized parent, and cached global public data such as an install count or public catalog.
 
 ## Tenant identity (#16)
 

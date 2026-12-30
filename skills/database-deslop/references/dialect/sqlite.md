@@ -1,4 +1,4 @@
-# SQLite dialect pack
+# SQLite extension pack
 
 *Verified: 2026-12-14 (SQLite 3.37 and later; `better-sqlite3`, `node:sqlite`, and libSQL)*
 

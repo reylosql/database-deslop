@@ -4,7 +4,7 @@ import { LandingPage } from '@/components/landing';
 import site from '@/docs.config';
 import { OG_IMAGE, OG_IMAGE_ALT } from '@/lib/content';
 
-// The landing page at `/`: every rule of SKILL.md with its example, the stack packs and the install.
+// The landing page at `/`: every rule of SKILL.md with its example, the extension packs, and the install.
 export async function loader() {
   const [{ loadDeslopIndex }, { highlightDeslopExamples }] = await Promise.all([import('@/lib/loader'), import('@/lib/highlight')]);
   const index = loadDeslopIndex();

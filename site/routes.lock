@@ -1,5 +1,6 @@
 /
 /better-sqlite3
+/cloudflare
 /drizzle
 /knex
 /kysely
@@ -7,8 +8,10 @@
 /mikro-orm
 /mysql
 /mysql2
+/nextjs
 /node-sqlite
 /pg
+/pgbouncer
 /planetscale
 /postgres-js
 /prisma
@@ -18,3 +21,4 @@
 /sqlite
 /supabase-js
 /typeorm
+/vercel

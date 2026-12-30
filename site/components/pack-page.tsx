@@ -118,7 +118,7 @@ const PACK_GROUP_SINGULAR: Record<(typeof DESLOP_PACK_GROUP_ORDER)[number], stri
   orm: 'ORM pack',
   driver: 'Driver pack',
   dialect: 'Dialect pack',
-  runtime: 'Runtime pack',
+  platform: 'Platform pack',
 };
 
 /** Drop redundant database dialect lists from tool-specific (ORM / driver) pack targets. */
@@ -244,9 +244,9 @@ export function PackPage({ data }: { data: ParsedPackPage }) {
               ))}
             </div>
 
-            <nav className="ds-switcher" aria-label="Stack packs">
+            <nav className="ds-switcher" aria-label="Extension packs">
               <div className="ds-switcher-head">
-                <span className="ds-switcher-title">Stack packs</span>
+                <span className="ds-switcher-title">Extension packs</span>
                 <a className="ds-switcher-all" href="/">
                   <BackArrow className="ds-switcher-back-icon" />
                   <span>All {RULE_COUNT} rules</span>

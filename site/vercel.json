@@ -21,6 +21,36 @@
       }
     },
     {
+      "src": "^/runtimes/?$",
+      "has": [
+        {
+          "type": "header",
+          "key": "accept",
+          "value": "^(?:(?!(?:^|,)\\s*text/html(?![^,]*;\\s*[qQ]\\s*=\\s*0(?:\\.0*)?(?=\\s*(?:;|,|$)))(?=\\s*(?:;|,|$))).)*(?:^|,)\\s*text/(?:x-)?markdown(?![^,]*;\\s*[qQ]\\s*=\\s*0(?:\\.0*)?(?=\\s*(?:;|,|$)))(?=\\s*(?:;|,|$)).*$"
+        }
+      ],
+      "status": 308,
+      "headers": {
+        "Location": "/index.md",
+        "Vary": "Accept"
+      }
+    },
+    {
+      "src": "^/runtimes/?$",
+      "status": 308,
+      "headers": {
+        "Location": "/#platforms",
+        "Vary": "Accept"
+      }
+    },
+    {
+      "src": "^/runtimes\\.md$",
+      "status": 308,
+      "headers": {
+        "Location": "/index.md"
+      }
+    },
+    {
       "src": "^/([a-z0-9-]+)/?$",
       "has": [
         {

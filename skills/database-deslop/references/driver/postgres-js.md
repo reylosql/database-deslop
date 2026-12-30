@@ -1,4 +1,4 @@
-# `postgres.js` stack pack
+# `postgres.js` extension pack
 
 *Verified: 2026-12-14 (`postgres` 3.x and 4.2)*
 
@@ -38,7 +38,7 @@ Decoding behaviors to verify when reading raw `postgres.js` results:
 
 Match prepared statements and startup parameters to the pooler in front of Postgres:
 
-- **Prepared statements:** Enabled by default (`prepare: true`). Set `prepare: false` behind PgBouncer in transaction mode without prepared-statement support. Cloudflare Hyperdrive supports named prepared statements natively ([runtime/runtimes.md](../runtime/runtimes.md)).
+- **Prepared statements:** Enabled by default (`prepare: true`). Set `prepare: false` behind PgBouncer in transaction mode without prepared-statement support ([platform/pgbouncer.md](../platform/pgbouncer.md)). Cloudflare Hyperdrive supports named prepared statements natively ([platform/cloudflare.md](../platform/cloudflare.md)).
 - **Startup settings:** Passing `connection: { TimeZone: "UTC", statement_timeout: 10000, idle_in_transaction_session_timeout: 30000 }` sends startup parameters that PgBouncer rejects unless listed in `ignore_startup_parameters`. Use `SET LOCAL` per transaction there instead.
 - **Failover recycling:** Configure `idle_timeout` and `max_lifetime` so connections cycle after failovers.
 - **Clear:** Omitting `prepare: false` on Hyperdrive.

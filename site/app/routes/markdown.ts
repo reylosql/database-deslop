@@ -1,7 +1,7 @@
 import { loadPackMarkdown, loadSkillMarkdown } from '@/lib/loader';
 
 // Each page as Markdown, at its address with `.md` after it: the rulebook (SKILL.md) at `/index.md`
-// and each stack pack at `/<slug>.md`, written to build/client at build time. vercel.json also
+// and each extension pack at `/<slug>.md`, written to build/client at build time. vercel.json also
 // answers `/` and `/<slug>` with them when a client sends `Accept: text/markdown`.
 export function loader({ request }: { request: Request }) {
   // A prerender asks for the route's data too, at `<path>.data`.

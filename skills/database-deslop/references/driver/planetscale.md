@@ -1,4 +1,4 @@
-# PlanetScale stack pack
+# PlanetScale extension pack
 
 *Verified: 2026-12-11 (`@planetscale/database` 1.19 / 2.0; PlanetScale MySQL on Vitess)*
 

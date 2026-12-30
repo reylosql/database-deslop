@@ -4,7 +4,7 @@ import { PackPage } from '@/components/pack-page';
 import site from '@/docs.config';
 import { OG_IMAGE, OG_IMAGE_ALT } from '@/lib/content';
 
-// A stack pack's page at `/<slug>`, one per entry of DESLOP_PACKS (lib/content.ts).
+// An extension pack's page at `/<slug>`, one per entry of DESLOP_PACKS (lib/content.ts).
 export async function loader({ params }: Route.LoaderArgs) {
   const slug = params.slug ?? '';
   const { loadPackPage } = await import('@/lib/loader');

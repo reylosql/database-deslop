@@ -1,4 +1,4 @@
-# `node:sqlite` stack pack
+# `node:sqlite` extension pack
 
 *Verified: 2026-12-12 (`node:sqlite` and `DatabaseSync`, Node 24–26)*
 

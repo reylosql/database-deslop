@@ -1,4 +1,4 @@
-# TypeORM stack pack
+# TypeORM extension pack
 
 *Verified: 2026-12-14 (TypeORM 0.3.31 and 1.1; Postgres, MySQL, and SQLite)*
 

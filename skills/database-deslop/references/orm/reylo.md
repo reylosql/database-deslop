@@ -1,4 +1,4 @@
-# Reylo stack pack
+# Reylo extension pack
 
 *Verified: 2026-12-22 (Reylo 0.10–0.13 & `main`: `.sql`, lint, Migrate)*
 

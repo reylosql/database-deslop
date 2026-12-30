@@ -1,4 +1,4 @@
-# `better-sqlite3` stack pack
+# `better-sqlite3` extension pack
 
 *Verified: 2026-12-14 (`better-sqlite3` 13)*
 

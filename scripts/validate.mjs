@@ -2,7 +2,7 @@
 /**
  * Zero-dependency repository validator for reylosql/database-deslop.
  * Checks SKILL.md frontmatter, contiguous 1..N numbered rules, BFS reachability of every
- * reference file and stack pack, internal links and GitHub anchors, Markdown guardrails,
+ * reference file and extension pack, internal links and GitHub anchors, Markdown guardrails,
  * zero executable scripts inside the skill folder, and plugin manifests.
  */
 
@@ -221,10 +221,10 @@ function validate() {
     checkLinks(README_MD, false);
   }
 
-  const stackPackDirs = new Set(["orm", "driver", "dialect", "runtime"]);
-  const stackPacks = refFiles.filter((f) => {
+  const extensionPackDirs = new Set(["orm", "driver", "dialect", "platform"]);
+  const extensionPacks = refFiles.filter((f) => {
     const rel = path.relative(REFS_DIR, f);
-    return stackPackDirs.has(rel.split(path.sep)[0]);
+    return extensionPackDirs.has(rel.split(path.sep)[0]);
   });
 
   for (const ref of refFiles) {
@@ -232,9 +232,9 @@ function validate() {
       errors.push(`Orphan reference file not reachable from SKILL.md: ${path.relative(ROOT, ref)}`);
     }
   }
-  for (const pack of stackPacks) {
+  for (const pack of extensionPacks) {
     if (!directFromSkill.has(path.resolve(pack))) {
-      errors.push(`Stack pack not directly linked from SKILL.md: ${path.relative(ROOT, pack)}`);
+      errors.push(`Extension pack not directly linked from SKILL.md: ${path.relative(ROOT, pack)}`);
     }
   }
 
@@ -248,7 +248,7 @@ function validate() {
     }
   }
 
-  // 4b. Heading hierarchy across all reference docs and stack packs:
+  // 4b. Heading hierarchy across all reference docs and extension packs:
   // every reference doc needs >= 3 H2 sections, every H2 carries 0 or >= 3 H3s,
   // and no H2 jumps straight into an H3 without intro text.
   for (const ref of refFiles) {
@@ -363,7 +363,7 @@ function validate() {
       skillWords: body.trim().split(/\s+/).length,
       ruleCount: rules.length,
       refCount: refFiles.length,
-      stackPackCount: stackPacks.length,
+      extensionPackCount: extensionPacks.length,
     },
   };
 }
@@ -375,5 +375,5 @@ if (errors.length > 0) {
   process.exit(1);
 }
 console.log(
-  `OK: database-deslop valid (${stats.skillWords} words in SKILL.md, ${stats.ruleCount} numbered rules, ${stats.refCount} reference docs, ${stats.stackPackCount} stack packs, zero scripts inside skill)`
+  `OK: database-deslop valid (${stats.skillWords} words in SKILL.md, ${stats.ruleCount} numbered rules, ${stats.refCount} reference docs, ${stats.extensionPackCount} extension packs, zero scripts inside skill)`
 );

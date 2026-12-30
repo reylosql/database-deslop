@@ -1,4 +1,4 @@
-# Kysely stack pack
+# Kysely extension pack
 
 *Verified: 2026-12-14 (Kysely 0.27 to 0.29; Postgres, MySQL, and SQLite)*
 

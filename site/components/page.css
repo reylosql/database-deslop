@@ -245,7 +245,7 @@
 /* Hairline-ruled 4-column journal spec strip (2×2 below 640px) */
 .ds-spec {
   display: grid;
-  grid-template-columns: 1.1fr 1.15fr 0.85fr auto;
+  grid-template-columns: 0.9fr 2fr 0.65fr auto;
   gap: 1rem 1.5rem;
   margin: 0;
   padding: 14px 0;
@@ -687,6 +687,10 @@
   gap: 1.75rem;
 }
 
+.ds-dir-group {
+  scroll-margin-top: 4.5rem;
+}
+
 .ds-dir-group-head {
   display: flex;
   align-items: baseline;
@@ -836,7 +840,7 @@
   height: 13px;
 }
 
-/* ── Dedicated stack pack page (/<slug>) ──────────────────────────────────────────────────── */
+/* ── Dedicated extension pack page (/<slug>) ──────────────────────────────────────────────── */
 
 .ds-pack-header h1 {
   font-size: clamp(2rem, 3.1vw, 2.4375rem);
@@ -1007,7 +1011,7 @@
   border-bottom: 0;
 }
 
-/* Bottom sibling stack-pack switcher */
+/* Bottom sibling extension-pack switcher */
 .ds-switcher {
   margin-top: 3.5rem;
   padding-top: 1.5rem;

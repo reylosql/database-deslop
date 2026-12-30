@@ -1,4 +1,4 @@
-# `@libsql/client` stack pack
+# `@libsql/client` extension pack
 
 *Verified: 2026-12-12 (`@libsql/client` 0.18, Turso and libSQL)*
 

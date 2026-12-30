@@ -1,6 +1,6 @@
-# `pg` stack pack
+# `pg` extension pack
 
-*Verified: 2026-12-14 (`pg` 8.23)*
+*Verified: 2026-12-29 (`pg` 8.23 and `@neondatabase/serverless`)*
 
 Decoding, pooling, transaction, and timeout checks for node-postgres and the Neon serverless driver.
 
@@ -60,7 +60,8 @@ try {
 
 Never call `pool.connect()` inside a helper whose caller already holds a client: needing two connections per request deadlocks a small pool without `connectionTimeoutMillis`. Pass the caller's client down.
 
-- **Find:** `pool.query("BEGIN")`, `pool.connect()` without `finally`, and nested `pool.connect()` calls inside helpers.
+- **Neon HTTP driver:** Calling `neon(...)` from `@neondatabase/serverless` runs over HTTP with no interactive transactions, so sequential `await`ed writes commit independently. Group non-interactive batches in `sql.transaction([...])` (or Drizzle `db.batch([...])`), or use Neon's WebSocket `Pool` for interactive read-then-write transactions.
+- **Find:** `pool.query("BEGIN")`, `pool.connect()` without `finally`, nested `pool.connect()` calls inside helpers, and sequential `neon(...)` writes that belong in one transaction.
 
 ## Timeouts and lock waits (#28)
 

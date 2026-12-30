@@ -1,4 +1,4 @@
-# MySQL dialect pack
+# MySQL extension pack
 
 *Verified: 2026-12-14 (MySQL 8.0.16 and later, and 8.4)*
 

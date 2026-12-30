@@ -73,7 +73,7 @@ export function LandingPage({ categories, examples }: LandingPageProps) {
         url: `#${cat.id}`,
         depth: 2,
       })),
-      { title: 'Stack packs', url: '#stack-packs', depth: 2, appendix: true },
+      { title: 'Extension packs', url: '#extension-packs', depth: 2, appendix: true },
     ],
     [categories],
   );
@@ -108,9 +108,9 @@ export function LandingPage({ categories, examples }: LandingPageProps) {
                   <dd>{RULE_COUNT} core rules</dd>
                 </div>
                 <div>
-                  <dt>Stack packs</dt>
+                  <dt>Extension packs</dt>
                   <dd>
-                    <a href="#stack-packs">{DESLOP_PACKS.length} packs</a>
+                    <a href="#extension-packs">ORMs, drivers, dialects, and platforms</a>
                   </dd>
                 </div>
                 <div>
@@ -244,29 +244,28 @@ export function LandingPage({ categories, examples }: LandingPageProps) {
               </section>
             ))}
 
-            <section className="ds-section ds-section-appendix" data-kicker="§ A" aria-labelledby="stack-packs">
+            <section className="ds-section ds-section-appendix" data-kicker="§ A" aria-labelledby="extension-packs">
               <div className="ds-section-head">
-                <h2 id="stack-packs">
-                  <a className="ds-heading-link" href="#stack-packs">
-                    Stack packs
+                <h2 id="extension-packs">
+                  <a className="ds-heading-link" href="#extension-packs">
+                    Extension packs
                   </a>
                 </h2>
-                <span className="ds-section-range">{DESLOP_PACKS.length} packs</span>
               </div>
 
               <p className="ds-section-intro">
-                Each ORM, driver, dialect, and runtime pack has its own page and <code>.md</code> endpoint, so agents
+                Each ORM, driver, dialect, and platform pack has its own page and <code>.md</code> endpoint, so agents
                 load only what the repository uses.
               </p>
 
               <div className="ds-dir" data-pack-directory="">
                 {DESLOP_PACK_GROUP_ORDER.map((group) => {
                   const packs = DESLOP_PACKS.filter((p) => p.group === group);
+                  const groupId = DESLOP_PACK_GROUP_LABELS[group].title.toLowerCase();
                   return (
-                    <div key={group} className="ds-dir-group">
+                    <div key={group} id={groupId} className="ds-dir-group">
                       <div className="ds-dir-group-head">
                         <span className="ds-dir-group-label">{DESLOP_PACK_GROUP_LABELS[group].title}</span>
-                        <span className="ds-dir-group-count">{packs.length}</span>
                       </div>
                       <ul className="ds-dir-list">
                         {packs.map((pack) => (

@@ -1,4 +1,4 @@
-// Pure client- and build-safe metadata, types, and UI constants for the site. No rule prose or stack
+// Pure client- and build-safe metadata, types, and UI constants for the site. No rule prose or extension
 // pack Markdown lives here: the skill's own Markdown (`skills/database-deslop/` in this repository)
 // is read at build time by `lib/loader.ts`.
 import site from '../docs.config.ts';
@@ -51,7 +51,7 @@ export type HighlightedExample = {
   use: CodeLine[];
 };
 
-export type DeslopPackGroup = 'orm' | 'driver' | 'dialect' | 'runtime';
+export type DeslopPackGroup = 'orm' | 'driver' | 'dialect' | 'platform';
 
 export type DeslopPackMeta = {
   slug: string;
@@ -110,13 +110,13 @@ export const DESLOP_PACK_GROUP_LABELS: Record<DeslopPackGroup, { title: string }
   orm: { title: 'ORMs' },
   driver: { title: 'Drivers' },
   dialect: { title: 'Dialects' },
-  runtime: { title: 'Runtimes' },
+  platform: { title: 'Platforms' },
 };
 
-export const DESLOP_PACK_GROUP_ORDER: readonly DeslopPackGroup[] = ['orm', 'driver', 'dialect', 'runtime'];
+export const DESLOP_PACK_GROUP_ORDER: readonly DeslopPackGroup[] = ['orm', 'driver', 'dialect', 'platform'];
 
 /**
- * The stack packs, one per file of `skills/database-deslop/references/{orm,driver,dialect,runtime}/`,
+ * The extension packs, one per file of `skills/database-deslop/references/{orm,driver,dialect,platform}/`,
  * each at `/<slug>` and `/<slug>.md`. `lib/loader.ts` fails the build when a pack's file is missing or
  * a file there has no entry here.
  */
@@ -258,13 +258,34 @@ export const DESLOP_PACKS: readonly DeslopPackMeta[] = [
     file: 'dialect/sqlite.md',
     scope: 'SQLite, D1, and libSQL dialect equivalents',
   },
-  // Runtimes (1)
+  // Platforms
   {
-    slug: 'runtimes',
-    label: 'Runtimes & caching',
-    group: 'runtime',
-    file: 'runtime/runtimes.md',
-    scope: 'Cloudflare Workers, Hyperdrive, D1, Vercel, Bun, PgBouncer, Next.js',
+    slug: 'cloudflare',
+    label: 'Cloudflare',
+    group: 'platform',
+    file: 'platform/cloudflare.md',
+    scope: 'Workers, Hyperdrive, and D1',
+  },
+  {
+    slug: 'vercel',
+    label: 'Vercel',
+    group: 'platform',
+    file: 'platform/vercel.md',
+    scope: 'Fluid compute, waitUntil, and Cron Jobs',
+  },
+  {
+    slug: 'nextjs',
+    label: 'Next.js',
+    group: 'platform',
+    file: 'platform/nextjs.md',
+    scope: 'use cache, Route Handlers, and after()',
+  },
+  {
+    slug: 'pgbouncer',
+    label: 'PgBouncer',
+    group: 'platform',
+    file: 'platform/pgbouncer.md',
+    scope: 'Transaction pooling, Supavisor, and Neon',
   },
 ];
 
@@ -312,7 +333,7 @@ export const DESLOP_INSTALL_TABS: InstallTab[] = [
     id: 'skills',
     label: 'npx skills',
     command: 'npx skills add reylosql/database-deslop',
-    note: 'Installs the skill, all 6 core guides, and all 19 stack packs via the Skills CLI.',
+    note: 'Installs the skill, core guides, and extension packs via the Skills CLI.',
   },
   {
     id: 'claude',

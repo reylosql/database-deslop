@@ -20,12 +20,12 @@ Database Deslop audits and designs SQL schemas, migrations, queries, and TypeScr
 | [dialects-and-indexing.md](references/dialects-and-indexing.md) | Decoding at the driver boundary, SQL null and range traps, index-usable predicates, keyset pagination, foreign-key indexes, and read-only diagnostics | 7, 29–32 |
 | [orm-and-round-trips.md](references/orm-and-round-trips.md) | N+1 queries, write loops, sibling-collection joins, and single-statement SQL replacements | 33 |
 
-Load only the guides and stack packs the repository uses. Core guides use Postgres examples, so load the MySQL or SQLite pack on those engines too. Most guide sections end with **Find** (what to search for) and **Clear** (decoys that aren't defects).
+Load only the guides and extension packs the repository uses. Core guides use Postgres examples, so load the MySQL or SQLite pack on those engines too. Most guide sections end with **Find** (what to search for) and **Clear** (decoys that aren't defects).
 
 - **ORMs & query layers:** [Prisma](references/orm/prisma.md), [Drizzle](references/orm/drizzle.md), [Kysely](references/orm/kysely.md), [Knex](references/orm/knex.md), [TypeORM](references/orm/typeorm.md), [Sequelize](references/orm/sequelize.md), [MikroORM](references/orm/mikro-orm.md), and [Reylo](references/orm/reylo.md)
 - **Drivers:** [`pg`](references/driver/pg.md), [`postgres.js`](references/driver/postgres-js.md), [`mysql2`](references/driver/mysql2.md), [`better-sqlite3`](references/driver/better-sqlite3.md), [`node:sqlite`](references/driver/node-sqlite.md), [`@libsql/client`](references/driver/libsql.md), [`supabase-js`](references/driver/supabase-js.md), and [PlanetScale](references/driver/planetscale.md)
 - **Dialects:** [MySQL](references/dialect/mysql.md) and [SQLite](references/dialect/sqlite.md)
-- **Runtimes & caching:** [Runtimes, poolers, and caching](references/runtime/runtimes.md)
+- **Platforms:** [Cloudflare](references/platform/cloudflare.md), [Vercel](references/platform/vercel.md), [Next.js](references/platform/nextjs.md), and [PgBouncer](references/platform/pgbouncer.md)
 
 ## Audit mode
 
@@ -63,7 +63,7 @@ Return the migration, its accept and reject tests, and the rolling-deploy note, 
 
 ## Rules
 
-Rules tagged `[audit]` apply to all code in scope. Rules tagged `[design]` apply in design mode and to schema a diff adds, not as defects in existing tables. The reference guides and stack packs hold the exact SQL, dialect equivalents, and per-stack fixes.
+Rules tagged `[audit]` apply to all code in scope. Rules tagged `[design]` apply in design mode and to schema a diff adds, not as defects in existing tables. The reference guides and extension packs hold the exact SQL, dialect equivalents, and per-stack fixes.
 
 ### Schema & modeling
 

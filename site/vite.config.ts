@@ -4,7 +4,7 @@ import { defineConfig } from 'vite';
 import { DESLOP_PACK_SLUGS } from './lib/content.ts';
 
 // The site's routes, each written to a file in build/client at build time: the landing page at `/`,
-// each stack pack at `/<slug>`, each page's Markdown at `/index.md` and `/<slug>.md`, and the icons;
+// each extension pack at `/<slug>`, each page's Markdown at `/index.md` and `/<slug>.md`, and the icons;
 // then Darjeeling's page for a missing address (also written to 404.html, which Vercel serves),
 // robots.txt and the manifest, beside the site's own /llms.txt and sitemap. The pages are not MDX,
 // so Darjeeling's page, Markdown and link-preview routes are left out.

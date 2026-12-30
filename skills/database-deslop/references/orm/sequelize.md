@@ -1,4 +1,4 @@
-# Sequelize stack pack
+# Sequelize extension pack
 
 *Verified: 2026-12-12 (Sequelize 6.37 and `sequelize-typescript` 2; Postgres, MySQL, and SQLite)*
 

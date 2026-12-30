@@ -1,4 +1,4 @@
-# `mysql2` stack pack
+# `mysql2` extension pack
 
 *Verified: 2026-12-14 (`mysql2` 3.26 and `mysql2/promise`)*
 

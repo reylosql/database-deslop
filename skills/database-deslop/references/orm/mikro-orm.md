@@ -1,4 +1,4 @@
-# MikroORM stack pack
+# MikroORM extension pack
 
 *Verified: 2026-12-12 (MikroORM 6.6, with 5.x differences noted; Postgres, MySQL, and SQLite)*
 

@@ -1,4 +1,4 @@
-# `supabase-js` stack pack
+# `supabase-js` extension pack
 
 *Verified: 2026-12-11 (`@supabase/supabase-js` 2.x over PostgREST; Postgres)*
 

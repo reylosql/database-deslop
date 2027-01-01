@@ -365,7 +365,7 @@ where c.contype = 'f'
           ] @> c.conkey
   )
 group by c.conrelid, c.conname, c.conkey
-order by table_name, fk_name;
+order by c.conrelid::regclass::text, c.conname;
 ```
 
 Review rows with `has_partial_index_to_review = true` (a single-column `WHERE fk IS NOT NULL` covers parent actions; narrower filters don't), and verify cross-type casts and collations separately when present.

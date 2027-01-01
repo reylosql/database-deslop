@@ -23,7 +23,7 @@ const CURSOR_MARKETPLACE = path.join(ROOT, ".cursor-plugin", "marketplace.json")
 const OPENAI_YAML = path.join(SKILL_DIR, "agents", "openai.yaml");
 
 const SKILL_RULE_RE =
-  /^(\d+)\.\s+\*\*(.+?)\*\*\s+`\[(audit|design)\]`\s+`#([a-z0-9]+(?:-[a-z0-9]+)*)`:\s+(.+)$/gm;
+  /^(\d+)\.\s+\*\*(.+?)\*\*\s+`\[(audit|design)\]`\s+`#([a-z0-9]+(?:-[a-z0-9]+)*)`(?:\s+\(((?:`#[a-z0-9]+(?:-[a-z0-9]+)*`(?:,\s*)?)+)\))?:\s+(.+)$/gm;
 
 const PACK_RULE_H2_RE =
   /^##\s+(\d+)\.\s+(.+?)\s+`\[(audit|design)\]`\s+`#([a-z0-9]+(?:-[a-z0-9]+)*)`\s*$/;
@@ -403,7 +403,9 @@ function validate() {
     title: m[2].trim(),
     tag: m[3],
     slug: m[4].trim(),
+    subSlugs: m[5] ? [...m[5].matchAll(/`#([a-z0-9]+(?:-[a-z0-9]+)*)`/g)].map((sm) => sm[1]) : [],
   }));
+  const primarySlugs = new Set();
   const coreSlugs = new Set();
 
   if (rules.length === 0) {
@@ -419,11 +421,14 @@ function validate() {
       const k = r.title.toLowerCase();
       if (seenTitles.has(k)) errors.push(`Duplicate rule title in SKILL.md: ${r.title}`);
       seenTitles.add(k);
-      if (coreSlugs.has(r.slug)) errors.push(`Duplicate rule slug in SKILL.md: #${r.slug}`);
-      if (RESERVED_LANDING_SLUGS.has(r.slug)) {
-        errors.push(`Rule slug '#${r.slug}' collides with a landing-page section anchor`);
+      primarySlugs.add(r.slug);
+      for (const s of [r.slug, ...r.subSlugs]) {
+        if (coreSlugs.has(s)) errors.push(`Duplicate rule slug in SKILL.md: #${s}`);
+        if (RESERVED_LANDING_SLUGS.has(s)) {
+          errors.push(`Rule slug '#${s}' collides with a landing-page section anchor`);
+        }
+        coreSlugs.add(s);
       }
-      coreSlugs.add(r.slug);
     }
 
     // README rule list must name the same titles in the same order.
@@ -459,7 +464,7 @@ function validate() {
       for (const s of exSlugs) {
         if (seenEx.has(s)) errors.push(`site/lib/highlight.ts has duplicate example for '${s}'`);
         seenEx.add(s);
-        if (!coreSlugs.has(s)) errors.push(`site/lib/highlight.ts references unknown ruleSlug '${s}'`);
+        if (!primarySlugs.has(s)) errors.push(`site/lib/highlight.ts references unknown ruleSlug '${s}'`);
       }
       for (const r of rules) {
         if (!seenEx.has(r.slug)) errors.push(`site/lib/highlight.ts missing example for '#${r.slug}'`);
@@ -574,19 +579,13 @@ function validate() {
     const rel = path.relative(ROOT, pack);
     const nonCode = stripCodeBlocks(fs.readFileSync(pack, "utf8"));
     const packRules = [];
-    const appendixH2s = [];
     const seenPackSlugs = new Set();
     let curRule = null;
-    let curAppendix = null;
-    let sawContentSinceH2 = false;
 
     for (const { lineno, line } of nonCode) {
       const trimmed = line.trim();
       const ruleM = PACK_RULE_H2_RE.exec(trimmed);
       if (ruleM) {
-        if (curAppendix) {
-          errors.push(`${rel}:${lineno}: numbered rule appears after unnumbered section '${curAppendix.text}'`);
-        }
         const num = Number(ruleM[1]);
         const slug = ruleM[4];
         if (seenPackSlugs.has(slug)) {
@@ -595,33 +594,22 @@ function validate() {
         seenPackSlugs.add(slug);
         curRule = { lineno, num, title: ruleM[2], tag: ruleM[3], slug, hasFind: false, hasClear: false, h3s: 0 };
         packRules.push(curRule);
-        sawContentSinceH2 = false;
         continue;
       }
       if (/^##\s+/.test(trimmed)) {
+        errors.push(
+          `${rel}:${lineno}: unnumbered H2 '${trimmed}' in extension pack — every pack H2 must be a numbered rule ('## N. Title \`[audit|design]\` \`#slug\`')`
+        );
         curRule = null;
-        const h2Slug = slugifyHeading(trimmed.replace(/^##\s+/, ""));
-        if (seenPackSlugs.has(h2Slug)) {
-          errors.push(`${rel}:${lineno}: section '${trimmed}' collides with rule slug '#${h2Slug}'`);
-        }
-        curAppendix = { lineno, text: trimmed, h3s: 0 };
-        appendixH2s.push(curAppendix);
-        sawContentSinceH2 = false;
         continue;
       }
       if (/^###\s+/.test(trimmed)) {
         if (curRule) {
           curRule.h3s += 1;
           errors.push(`${rel}:${lineno}: pack rule #${curRule.num} ('#${curRule.slug}') must not nest H3 headings`);
-        } else if (curAppendix) {
-          if (curAppendix.h3s === 0 && !sawContentSinceH2) {
-            errors.push(`${rel}:${lineno}: H2 '${curAppendix.text}' jumps straight to H3 with no intro prose`);
-          }
-          curAppendix.h3s += 1;
         }
         continue;
       }
-      if (trimmed) sawContentSinceH2 = true;
       if (curRule) {
         if (/^-\s+\*\*Find:\*\*/.test(trimmed)) curRule.hasFind = true;
         if (/^-\s+\*\*Clear:\*\*/.test(trimmed)) curRule.hasClear = true;
@@ -647,11 +635,6 @@ function validate() {
     for (const r of packRules) {
       if (!r.hasFind) errors.push(`${rel}:${r.lineno}: pack rule #${r.num} ('#${r.slug}') missing '- **Find:**'`);
       if (!r.hasClear) errors.push(`${rel}:${r.lineno}: pack rule #${r.num} ('#${r.slug}') missing '- **Clear:**'`);
-    }
-    for (const h2 of appendixH2s) {
-      if (h2.h3s > 0 && h2.h3s < 3) {
-        errors.push(`${rel}:${h2.lineno}: '${h2.text}' has only ${h2.h3s} H3 subsection(s); use 3+, promote to H2, or flatten`);
-      }
     }
     totalPackRules += packRules.length;
   }

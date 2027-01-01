@@ -84,12 +84,17 @@ export function LandingPage({ categories, examples }: LandingPageProps) {
   const tocItems = useMemo<TocItem[]>(
     () => [
       { title: 'Install', url: '#install', depth: 2 },
+      { title: 'Extension packs', url: '#extension-packs', depth: 2 },
+      ...DESLOP_PACK_GROUP_ORDER.map((group) => ({
+        title: DESLOP_PACK_GROUP_LABELS[group].title,
+        url: `#${DESLOP_PACK_GROUP_LABELS[group].title.toLowerCase()}`,
+        depth: 3,
+      })),
       ...categories.map((cat) => ({
         title: cat.title,
         url: `#${cat.id}`,
         depth: 2,
       })),
-      { title: 'Extension packs', url: '#extension-packs', depth: 2, appendix: true },
     ],
     [categories],
   );
@@ -126,7 +131,7 @@ export function LandingPage({ categories, examples }: LandingPageProps) {
                 <div>
                   <dt>Extension packs</dt>
                   <dd>
-                    <a href="#extension-packs">ORMs, drivers, dialects, and platforms</a>
+                    <a href="#extension-packs">Dialects, ORMs, drivers, and platforms</a>
                   </dd>
                 </div>
                 <div>
@@ -220,6 +225,73 @@ export function LandingPage({ categories, examples }: LandingPageProps) {
               </div>
             </section>
 
+            <section className="ds-section ds-section-packs" aria-labelledby="extension-packs">
+              <div className="ds-section-head">
+                <h2 id="extension-packs">
+                  <a className="ds-heading-link" href="#extension-packs">
+                    Extension packs
+                  </a>
+                </h2>
+              </div>
+
+              <p className="ds-section-intro">
+                Each dialect, ORM, driver, and platform pack holds its own numbered rules and <code>.md</code>{' '}
+                endpoint, so agents load only what the repository uses.
+              </p>
+
+              <div className="ds-pack-groups" data-pack-directory="">
+                {DESLOP_PACK_GROUP_ORDER.map((group) => {
+                  const packs = DESLOP_PACKS.filter((p) => p.group === group);
+                  const groupId = DESLOP_PACK_GROUP_LABELS[group].title.toLowerCase();
+                  return (
+                    <div key={group} id={groupId} className="ds-pack-group">
+                      <h3 className="ds-pack-group-head">
+                        <a className="ds-heading-link ds-pack-group-label" href={`#${groupId}`}>
+                          {DESLOP_PACK_GROUP_LABELS[group].title}
+                        </a>
+                      </h3>
+                      <div className="ds-pack-grid">
+                        {packs.map((pack) => (
+                          <a key={pack.slug} className="ds-pack-card" href={`/${pack.slug}`}>
+                            <span className="ds-pack-card-top">
+                              <span
+                                className={
+                                  pack.monoLabel
+                                    ? 'ds-pack-card-name ds-pack-card-name-mono'
+                                    : 'ds-pack-card-name'
+                                }
+                              >
+                                {pack.label}
+                              </span>
+                              <RightArrow className="ds-pack-card-arrow" />
+                            </span>
+                            <span className="ds-pack-card-scope">{pack.scope}</span>
+                          </a>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="ds-core-guides">
+                <span className="ds-core-guides-label">Core SQL reference guides (Markdown):</span>
+                <div className="ds-core-guides-list">
+                  {DESLOP_CORE_GUIDES.map((guide) => (
+                    <a
+                      key={guide.file}
+                      className="ds-core-guide-link"
+                      href={guide.rawUrl}
+                      rel="noreferrer noopener"
+                      target="_blank"
+                    >
+                      {guide.label}
+                    </a>
+                  ))}
+                </div>
+              </div>
+            </section>
+
             {categories.map((category, categoryIdx) => (
               <section key={category.id} className="ds-section ds-section-chapter" aria-labelledby={category.id}>
                 <div className="ds-section-head">
@@ -244,6 +316,9 @@ export function LandingPage({ categories, examples }: LandingPageProps) {
                     const example = examples[rule.slug];
                     return (
                       <li key={rule.slug} id={rule.slug} data-scope={rule.tag} className="ds-rule">
+                        {rule.subSlugs.map((sub) => (
+                          <span key={sub} id={sub} className="ds-rule-alias" aria-hidden="true" />
+                        ))}
                         <a className="ds-rule-top" href={`#${rule.slug}`}>
                           <span className="ds-rule-title">
                             <RichText text={rule.title} />
@@ -272,71 +347,6 @@ export function LandingPage({ categories, examples }: LandingPageProps) {
                 </ol>
               </section>
             ))}
-
-            <section className="ds-section ds-section-appendix" data-kicker="§ A" aria-labelledby="extension-packs">
-              <div className="ds-section-head">
-                <h2 id="extension-packs">
-                  <a className="ds-heading-link" href="#extension-packs">
-                    Extension packs
-                  </a>
-                </h2>
-              </div>
-
-              <p className="ds-section-intro">
-                Each ORM, driver, dialect, and platform pack holds its own numbered rules and <code>.md</code>{' '}
-                endpoint, so agents load only what the repository uses.
-              </p>
-
-              <div className="ds-dir" data-pack-directory="">
-                {DESLOP_PACK_GROUP_ORDER.map((group) => {
-                  const packs = DESLOP_PACKS.filter((p) => p.group === group);
-                  const groupId = DESLOP_PACK_GROUP_LABELS[group].title.toLowerCase();
-                  return (
-                    <div key={group} id={groupId} className="ds-dir-group">
-                      <div className="ds-dir-group-head">
-                        <a className="ds-heading-link ds-dir-group-label" href={`#${groupId}`}>
-                          {DESLOP_PACK_GROUP_LABELS[group].title}
-                        </a>
-                      </div>
-                      <ul className="ds-dir-list">
-                        {packs.map((pack) => (
-                          <li key={pack.slug} className="ds-dir-item">
-                            <a className="ds-dir-row" href={`/${pack.slug}`}>
-                              <span
-                                className={
-                                  pack.monoLabel ? 'ds-dir-name ds-dir-name-mono' : 'ds-dir-name'
-                                }
-                              >
-                                {pack.label}
-                              </span>
-                              <span className="ds-dir-scope">{pack.scope}</span>
-                              <RightArrow className="ds-dir-arrow" />
-                            </a>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="ds-core-guides">
-                <span className="ds-core-guides-label">Core SQL reference guides (Markdown):</span>
-                <div className="ds-core-guides-list">
-                  {DESLOP_CORE_GUIDES.map((guide) => (
-                    <a
-                      key={guide.file}
-                      className="ds-core-guide-link"
-                      href={guide.rawUrl}
-                      rel="noreferrer noopener"
-                      target="_blank"
-                    >
-                      {guide.label}
-                    </a>
-                  ))}
-                </div>
-              </div>
-            </section>
 
             <DeslopFooter />
           </article>

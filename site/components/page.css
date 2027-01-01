@@ -1,7 +1,7 @@
 /* ── Database Deslop editorial memo ──────────────────────────────────────────────────────────
    Whitepaper-inspired editorial hierarchy with yellow accents: unbroken flush-left reading
    column (42rem / 672px), Newsreader display headings, § section markers, quiet spec strip,
-   tabular rule permalinks (#01..#40), and 2px left hairline gutters for Avoid / Use code diffs.
+   tabular rule permalinks (#01..#33), and 2px left hairline gutters for Avoid / Use code diffs.
    Yellow obeys app/global.css: #fbc40e by night, and a fill, rule or wash
    only by day so nothing ever puts low-contrast yellow text on white. */
 
@@ -534,8 +534,18 @@
 }
 
 .ds-rule {
+  position: relative;
   padding-block: 2.375rem;
   border-bottom: 1px solid color-mix(in oklab, var(--color-fd-border) 55%, transparent);
+  scroll-margin-top: 4.5rem;
+}
+
+.ds-rule-alias {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
   scroll-margin-top: 4.5rem;
 }
 
@@ -548,14 +558,16 @@
   padding-bottom: 0.5rem;
 }
 
-.ds-rule:target {
+.ds-rule:target,
+.ds-rule:has(.ds-rule-alias:target) {
   background: hsl(44, 100%, 96%);
   margin-inline: -0.875rem;
   padding-inline: 0.875rem;
   border-radius: 6px;
 }
 
-.dark .ds-rule:target {
+.dark .ds-rule:target,
+.dark .ds-rule:has(.ds-rule-alias:target) {
   background: color-mix(in oklab, var(--dk-accent) 7%, transparent);
 }
 
@@ -760,30 +772,26 @@
   color: var(--shiki-dark);
 }
 
-/* ── Categorized pack directory (/) ──────────────────────────────────────────────────────────── */
+/* ── Categorized extension-pack card grid (/) ────────────────────────────────────────────── */
 
-.ds-dir {
-  margin-top: 1.75rem;
+.ds-pack-groups {
+  margin-top: 1.5rem;
   display: flex;
   flex-direction: column;
-  gap: 1.75rem;
+  gap: 1.5rem;
 }
 
-.ds-dir-group {
+.ds-pack-group {
   scroll-margin-top: 4.5rem;
 }
 
-.ds-dir-group-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding-bottom: 0.4375rem;
-  border-bottom: 1px solid var(--color-fd-border);
+.ds-pack-group-head {
+  margin: 0 0 0.625rem;
+  font-weight: 550;
 }
 
-.ds-dir-group-label {
-  flex: 1;
+.ds-pack-group-label {
+  display: inline-block;
   font-family: var(--font-code);
   font-size: 0.75rem;
   font-weight: 550;
@@ -793,91 +801,87 @@
   color: var(--color-fd-muted-foreground);
 }
 
-.ds-dir-group-label::after {
+.ds-pack-group-label::after {
   font-size: 0.92em;
 }
 
-.ds-dir-group-count {
-  font-family: var(--font-code);
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-  line-height: 18px;
-  color: color-mix(in oklab, var(--color-fd-muted-foreground) 72%, transparent);
-}
-
-.ds-dir-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.ds-dir-item {
-  border-bottom: 1px solid color-mix(in oklab, var(--color-fd-border) 55%, transparent);
-}
-
-.ds-dir-item:last-child {
-  border-bottom: 0;
-}
-
-.ds-dir-row {
+.ds-pack-grid {
   display: grid;
-  grid-template-columns: 9.75rem minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 0.25rem 1rem;
-  padding: 0.6875rem 0.5rem;
-  margin-inline: -0.5rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.625rem;
+}
+
+.ds-pack-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+  padding: 0.6875rem 0.8125rem;
+  border: 1px solid var(--color-fd-border);
   border-radius: 6px;
+  background: var(--color-fd-card);
   text-decoration: none;
-  transition: background-color 120ms;
+  transition: border-color 120ms, background-color 120ms;
 }
 
-.ds-dir-row:hover {
-  background: color-mix(in oklab, var(--color-fd-muted) 85%, transparent);
+.ds-pack-card:hover {
+  border-color: color-mix(in oklab, var(--color-fd-foreground) 30%, transparent);
+  background: color-mix(in oklab, var(--color-fd-muted) 65%, var(--color-fd-card));
 }
 
-.ds-dir-name {
+.ds-pack-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.ds-pack-card-name {
+  min-width: 0;
   font-size: 0.9375rem;
   font-weight: 560;
   line-height: 20px;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.012em;
   color: var(--color-fd-headings);
-  transition: color 120ms;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.ds-dir-name-mono {
+.ds-pack-card-name-mono {
   font-family: var(--font-code);
   font-size: 0.84375rem;
   font-weight: 520;
   letter-spacing: -0.015em;
 }
 
-.ds-dir-scope {
-  min-width: 0;
-  font-size: 0.84375rem;
-  line-height: 20px;
-  color: var(--color-fd-muted-foreground);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ds-dir-arrow {
+.ds-pack-card-arrow {
   flex: none;
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   color: color-mix(in oklab, var(--color-fd-muted-foreground) 68%, transparent);
-  /* Lifted -0.3125px to centre on row label cap band (ink-align.mjs). */
-  translate: 0 -0.3125px;
+  /* Lifted -0.75px to centre on the 15px pack card title cap band (ink-align.mjs). */
+  translate: 0 -0.75px;
   transition: transform 130ms, color 130ms;
 }
 
-.ds-dir-row:hover .ds-dir-arrow {
+.ds-pack-card:hover .ds-pack-card-arrow {
   color: var(--color-fd-headings);
   transform: translateX(2px);
 }
 
-.dark .ds-dir-row:hover .ds-dir-arrow {
+.dark .ds-pack-card:hover .ds-pack-card-arrow {
   color: var(--dk-accent);
+}
+
+.ds-pack-card-scope {
+  font-size: 0.78125rem;
+  line-height: 17px;
+  color: var(--color-fd-muted-foreground);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ds-core-guides {
@@ -1697,6 +1701,10 @@
   color: var(--color-fd-headings);
 }
 
+.ds-root .ds-toc-mobile-sub {
+  padding-inline-start: 0.875rem;
+}
+
 /* ── Narrow viewports (< 640px) ───────────────────────────────────────────────────────────── */
 
 @media (max-width: 639px) {
@@ -1734,30 +1742,18 @@
     padding-block: 1.875rem;
   }
 
-  .ds-dir-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: auto auto;
-    row-gap: 0.125rem;
-  }
-
-  .ds-dir-name {
-    grid-column: 1;
-    grid-row: 1;
-  }
-
-  .ds-dir-scope {
-    grid-column: 1;
-    grid-row: 2;
-    white-space: normal;
-  }
-
-  .ds-dir-arrow {
-    grid-column: 2;
-    grid-row: 1 / span 2;
+  .ds-pack-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .ds-switcher-row {
     grid-template-columns: 1fr;
     gap: 0.375rem;
+  }
+}
+
+@media (max-width: 419px) {
+  .ds-pack-grid {
+    grid-template-columns: 1fr;
   }
 }

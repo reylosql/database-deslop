@@ -31,7 +31,7 @@ const GUIDE_BY_FILE = new Map(DESLOP_CORE_GUIDES.map((g) => [g.file, g]));
 const PACK_FOLDERS = ['orm', 'driver', 'dialect', 'platform'] as const;
 
 const SKILL_RULE_RE =
-  /^(\d+)\.\s+\*\*(.+?)\*\*\s+`\[(audit|design)\]`\s+`#([a-z0-9]+(?:-[a-z0-9]+)*)`:\s+(.+)$/;
+  /^(\d+)\.\s+\*\*(.+?)\*\*\s+`\[(audit|design)\]`\s+`#([a-z0-9]+(?:-[a-z0-9]+)*)`(?:\s+\(((?:`#[a-z0-9]+(?:-[a-z0-9]+)*`(?:,\s*)?)+)\))?:\s+(.+)$/;
 
 const PACK_RULE_H2_RE =
   /^##\s+(\d+)\.\s+(.+?)\s+`\[(audit|design)\]`\s+`#([a-z0-9]+(?:-[a-z0-9]+)*)`\s*$/;
@@ -248,12 +248,16 @@ export function loadDeslopIndex(): LoadedDeslopIndex {
     }
     const ruleMatch = SKILL_RULE_RE.exec(line);
     if (ruleMatch && current) {
+      const subSlugs = ruleMatch[5]
+        ? [...ruleMatch[5].matchAll(/`#([a-z0-9]+(?:-[a-z0-9]+)*)`/g)].map((m) => m[1]!)
+        : [];
       current.rules.push({
         number: Number(ruleMatch[1]),
         title: ruleMatch[2]!.trim(),
         tag: ruleMatch[3] as RuleTag,
         slug: ruleMatch[4]!.trim(),
-        body: ruleMatch[5]!.trim(),
+        subSlugs,
+        body: ruleMatch[6]!.trim(),
       });
     }
   }
@@ -513,7 +517,7 @@ export async function loadPackPage(slug: string): Promise<ParsedPackPage | null>
       blocks,
     });
     toc.push({
-      title: `${String(currentRule.number).padStart(2, '0')}. ${stripInlineFormatting(currentRule.title)}`,
+      title: stripInlineFormatting(currentRule.title),
       url: `#${currentRule.slug}`,
       depth: 2,
     });

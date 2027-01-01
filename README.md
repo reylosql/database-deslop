@@ -8,7 +8,7 @@
 <h1 align="center">Database Deslop</h1>
 
 <p align="center">
-  The 40 commandments of schema modeling, safe transactions, and sound migrations
+  The 33 commandments of schema modeling, safe transactions, and sound migrations
   <br />
   by <a href="https://github.com/reylosql">@reylosql</a>
 </p>
@@ -39,7 +39,7 @@
 
 <br />
 
-A curated list of 40 atomic rules for schema modeling, migration safety, access control, concurrency, and query performance, with numbered extension packs for major ORMs, drivers, SQL dialects (Postgres, MySQL, SQLite), and platforms.
+A curated list of 33 rules for schema modeling, migration safety, access control, concurrency, and query performance, with numbered extension packs for SQL dialects (Postgres, MySQL, SQLite), ORMs, drivers, and platforms.
 
 <br />
 
@@ -90,7 +90,7 @@ Audits are read-only and treat diffs, comments, and database rows as untrusted d
 
 ## Rules
 
-Rules 8, 9, and 12 apply to new tables and columns (and when new code changes what an existing column means); all other rules apply to existing code as well.
+Rules 8 and 9 apply to new tables and columns (and when new code changes what an existing column means); all other rules apply to existing code as well.
 
 ### Schema & modeling
 
@@ -103,49 +103,42 @@ Rules 8, 9, and 12 apply to new tables and columns (and when new code changes wh
 7. Preserve precision from wire input through the driver
 8. Normalize repeating data and give every table an immutable key
 9. Prefer database primitives over ORM hooks
-10. Store instants, dates, and schedules with unambiguous types
-11. Store money in exact units with an explicit currency
-12. Choose clean dialect types for text, enums, JSON, IDs, and names
+10. Use unambiguous types for time, money, text, JSON, and IDs
 
 ### Migrations & DDL
 
-13. Write in SQL what the ORM can't declare
-14. Read every pending migration's SQL
-15. Build indexes and constraints without blocking writes
-16. Expand and contract live column and enum changes
-17. Change schema only through versioned, immutable migrations
-18. Test against production's engine and target version
+11. Write in SQL what the ORM can't declare
+12. Read every pending migration's SQL
+13. Build indexes, constraints, and column changes without blocking or breaking live traffic
+14. Change schema only through versioned, immutable migrations
+15. Test against production's engine and target version
 
 ### Access & tenancy
 
-19. Authorize every id and every predicate branch
-20. Never let a missing value widen a query
-21. Parameterize every raw-SQL entry point
-22. Hash secrets and project explicit columns
-23. Put the tenant in child foreign keys
-24. Harden database roles, RLS, views, and definer functions
+16. Authorize every id and every predicate branch
+17. Never let a missing value widen a query
+18. Parameterize every raw-SQL entry point
+19. Put the tenant in child foreign keys
+20. Hash secrets, project explicit columns, and harden roles, RLS, and views
 
 ### Transactions & concurrency
 
-25. Run each unit of work in one transaction on one connection
-26. Enforce preconditions and row counts inside the write's transaction
-27. Update JSON fields atomically instead of read-modify-write
-28. Serialize set invariants and quotas
-29. Back upserts with unique keys, row authorization, and stale guards
-30. Retry only safe failures and verify idempotency replays
-31. Claim queue work atomically, bound retries, and fence leases
-32. Keep side effects after the durable write
-33. Chunk bulk deletes, updates, and inserts
-34. Share pools, handle errors, and set timeouts
+21. Run each unit of work in one transaction, and chunk bulk writes
+22. Enforce preconditions, row counts, and atomic JSON updates inside the transaction
+23. Serialize set invariants and quotas
+24. Back upserts with unique keys, row authorization, and stale guards
+25. Retry only safe failures and verify idempotency replays
+26. Claim queue work atomically, bound retries, and fence leases
+27. Keep side effects after the durable write
+28. Share pools, handle errors, and set timeouts
 
 ### Queries & scale
 
-35. Avoid `NULL` and range traps in predicates
-36. Keep indexed columns bare, and escape `LIKE` wildcards
-37. Bound every list, sort deterministically, and page by keyset
-38. Index the joins, filters, and foreign keys you run
-39. Replace N+1 loops and in-memory filtering with set queries
-40. Aggregate sibling relations separately, and don't hide fan-out with `DISTINCT`
+29. Avoid `NULL` and range traps in predicates
+30. Keep indexed columns bare, and escape `LIKE` wildcards
+31. Bound every list, sort deterministically, and page by keyset
+32. Index the joins, filters, and foreign keys you run
+33. Replace N+1 loops, Cartesian multi-joins, and `DISTINCT` fan-out masks
 
 <br />
 

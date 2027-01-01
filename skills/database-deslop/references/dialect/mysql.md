@@ -240,20 +240,16 @@ Core: `#index-joins-and-fks`. InnoDB manages foreign-key indexing automatically,
 - **Find:** Duplicate non-unique `BTREE` indexes matching on exact column sequence, `sub_part`, collation, and visibility.
 - **Clear:** InnoDB foreign keys without a separate hand-written index, and indexes differing in prefix length, visibility, uniqueness, or trailing columns used by covering queries.
 
-## Diagnostics
+## 11. Run read-only query plans, engine, and security checks `[audit]` `#mysql-diagnostics`
 
-Run these read-only queries only against an approved target to inspect query plans, session settings, engines, charsets, and view or routine security.
+Core: `#sql-invariants`, `#harden-rls-views-and-roles`, `#index-joins-and-fks`. Run these read-only queries only against an approved target to verify query plans, strict `sql_mode`, `utf8mb4` storage, and view or routine security.
 
-### Query plan and session settings
-
-Inspect the plan and confirm strict `sql_mode` and `utf8mb4` on the active session:
+Inspect the query plan and confirm strict `sql_mode` and `utf8mb4` on the active session:
 
 ```sql
 explain <select_query>;
 select @@session.sql_mode, @@session.character_set_client;
 ```
-
-### Storage engines and charsets
 
 Flag any non-`InnoDB` table, non-`utf8mb4` collation, or `utf8mb3` column in the current schema:
 
@@ -270,8 +266,6 @@ where table_schema = database()
   and character_set_name <> 'utf8mb4';
 ```
 
-### Definer views and routines
-
 List views and stored routines running as `DEFINER` in the current schema:
 
 ```sql
@@ -285,3 +279,6 @@ from information_schema.routines
 where routine_schema = database()
   and security_type = 'DEFINER';
 ```
+
+- **Find:** Missing strict `sql_mode` flags, non-`InnoDB` tables, `utf8mb3` columns, and unexpected `SECURITY DEFINER` views or routines returned by `information_schema`.
+- **Clear:** Strict `sql_mode` active, every app table on `InnoDB` and `utf8mb4`, and views or routines running as `INVOKER` or explicitly reviewed.

@@ -222,11 +222,9 @@ Core: `#index-joins-and-fks`. SQLite and libSQL check foreign-key lookups by eff
 - **Find:** Child FK indexes whose collation or affinity differs from the parent key, narrow partial indexes assumed to cover FK lookups, and duplicate-index claims based solely on `pragma_index_xinfo`.
 - **Clear:** Matching parent and child collations verified via `EXPLAIN QUERY PLAN` with `foreign_keys = ON`, and full `sqlite_schema.sql` comparisons.
 
-## Diagnostics
+## 9. Run read-only pragma, FK-plan, and index schema checks `[audit]` `#sqlite-diagnostics`
 
-Run these read-only commands only against an approved target. On a fresh CLI session, `PRAGMA foreign_keys` and `PRAGMA busy_timeout` often report `0` regardless of what the app configures, so verify those values in the app's connection setup as well.
-
-### Live pragmas and integrity check
+Core: `#sql-invariants`, `#index-joins-and-fks`. Run these read-only commands only against an approved target. On a fresh CLI session, foreign keys and busy timeouts often report `0` regardless of what the app sets, so verify those values in the app's connection setup too.
 
 Read the live `PRAGMA foreign_keys` value **first** before changing any session setting, since defaults vary by build:
 
@@ -238,16 +236,12 @@ pragma secure_delete;
 pragma foreign_key_check;
 ```
 
-### Foreign-key write plans
-
 After recording the live value above, enable `PRAGMA foreign_keys = ON` before running `EXPLAIN` or `EXPLAIN QUERY PLAN` on a parent `DELETE` or key `UPDATE` so SQLite plans the actual referencing-table lookup:
 
 ```sql
 pragma foreign_keys = on;
 explain query plan delete from users where id = ?;
 ```
-
-### Full index definitions
 
 Inspect stored `CREATE INDEX` statements to compare expressions, collations, and `WHERE` predicates accurately:
 
@@ -258,3 +252,6 @@ where type = 'index'
   and sql is not null
 order by tbl_name, name;
 ```
+
+- **Find:** Orphaned rows returned by `PRAGMA foreign_key_check`, parent write plans showing `SCAN` on referencing tables under `foreign_keys = ON`, and duplicate index claims made without reading `sqlite_schema.sql`.
+- **Clear:** Clean `PRAGMA foreign_key_check`, `SEARCH` via a matching-collation index on every parent delete or key update, and verified app connection pragmas.

@@ -265,11 +265,11 @@ Verify every condition that lets Postgres seek the referencing table:
 - **Find:** Foreign-key columns lacking a valid leading B-tree/Hash index, `BRIN`/`GiST` indexes mistaken for FK coverage, and cross-type FKs (`bigint` → `numeric`).
 - **Clear:** Valid leading B-tree indexes (including `(b, a)` for `(a, b)`), all leaf partitions indexed, and `NOT ENFORCED` `[PG18+]` keys.
 
-## Diagnostics
+## 11. Run read-only query plans, stats, and FK catalog checks `[audit]` `#postgres-diagnostics`
 
-Run these read-only queries only against an approved target (never run `EXPLAIN ANALYZE` on a write).
+Core: `#pools-errors-and-timeouts`, `#index-joins-and-fks`. Run these read-only queries only against an approved target, and never run `EXPLAIN ANALYZE` on a write.
 
-### Read-only query plan
+Inspect a read-only query plan inside a rolled-back transaction with a bounded timeout:
 
 ```sql
 begin read only;
@@ -278,8 +278,6 @@ explain (analyze, buffers, format text)
 select ...;
 rollback;
 ```
-
-### Production stats and unused indexes
 
 Check `stats_reset` and inspect both the primary and every replica before considering any index drop (`pg_stat_user_indexes.last_idx_scan` is available on Postgres 16+):
 
@@ -320,9 +318,7 @@ order by pg_relation_size(s.indexrelid) desc
 limit 20;
 ```
 
-### Unindexed foreign-key candidates
-
-This query filters out partitioned parent shells (`relkind = 'p'`, inspecting each leaf directly), verifies B-tree or single-column Hash access methods (rejecting BRIN, GiST, and GIN), ignores `INCLUDE` columns, accepts any leading key permutation, and flags partial-index candidates via `has_partial_index_to_review` (on Postgres 18+, add `and c.conenforced`):
+List unindexed foreign-key candidates while filtering out partitioned parent shells (`relkind = 'p'`, inspecting each leaf directly), verifying B-tree or single-column Hash access methods (rejecting BRIN, GiST, and GIN), ignoring `INCLUDE` columns, accepting any leading key permutation, and flagging partial-index candidates via `has_partial_index_to_review` (on Postgres 18+, add `and c.conenforced`):
 
 ```sql
 select
@@ -368,4 +364,7 @@ group by c.conrelid, c.conname, c.conkey
 order by c.conrelid::regclass::text, c.conname;
 ```
 
-Review rows with `has_partial_index_to_review = true` (a single-column `WHERE fk IS NOT NULL` covers parent actions; narrower filters don't), and verify cross-type casts and collations separately when present.
+Review rows with `has_partial_index_to_review = true` (a single-column `WHERE fk IS NOT NULL` covers parent actions; narrower filters don't), and verify cross-type casts and collations separately when present:
+
+- **Find:** Index-drop recommendations based on dev/staging stats or primary-only counters without checking `stats_reset` and replicas, and unindexed FKs reported by the catalog query.
+- **Clear:** Read-only `EXPLAIN` plans run with a `statement_timeout`, index drop candidates checked across primary and every replica past a full traffic cycle, and catalog FK candidates verified against partial predicates and casts.

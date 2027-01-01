@@ -12,7 +12,7 @@ export const DESLOP_REFS_BASE_URL = `${DESLOP_REPO_URL}/blob/main/skills/databas
  * How many numbered rules SKILL.md holds, as the page states it. `lib/loader.ts` and
  * `scripts/validate.mjs` fail when the skill's count differs, so the page never goes stale.
  */
-export const RULE_COUNT = 40;
+export const RULE_COUNT = 33;
 
 /** The line under the landing page's title, and its description: docs.config.ts's. */
 export const TAGLINE = site.description!;
@@ -27,6 +27,7 @@ export type RuleTag = 'audit' | 'design';
 export type DeslopRule = {
   number: number;
   slug: string;
+  subSlugs: string[];
   title: string;
   tag: RuleTag;
   body: string;
@@ -133,7 +134,7 @@ export const LEGACY_RULE_REDIRECTS: Readonly<Record<string, string>> = {
   'rule-7': 'lossless-decoding',
   'rule-8': 'normalize-and-key-tables',
   'rule-9': 'database-primitives',
-  'rule-10': 'temporal-types',
+  'rule-10': 'sound-dialect-types',
   'rule-11': 'custom-sql-migrations',
   'rule-12': 'review-pending-ddl',
   'rule-13': 'non-blocking-ddl',
@@ -166,7 +167,7 @@ export const DESLOP_PACK_GROUP_LABELS: Record<DeslopPackGroup, { title: string }
   platform: { title: 'Platforms' },
 };
 
-export const DESLOP_PACK_GROUP_ORDER: readonly DeslopPackGroup[] = ['orm', 'driver', 'dialect', 'platform'];
+export const DESLOP_PACK_GROUP_ORDER: readonly DeslopPackGroup[] = ['dialect', 'orm', 'driver', 'platform'];
 
 /**
  * The extension packs, one per file of `skills/database-deslop/references/{orm,driver,dialect,platform}/`,
@@ -174,13 +175,35 @@ export const DESLOP_PACK_GROUP_ORDER: readonly DeslopPackGroup[] = ['orm', 'driv
  * a file there has no entry here.
  */
 export const DESLOP_PACKS: readonly DeslopPackMeta[] = [
+  // Dialects
+  {
+    slug: 'postgres',
+    label: 'Postgres',
+    group: 'dialect',
+    file: 'dialect/postgres.md',
+    scope: 'Postgres 14–18 & MVCC',
+  },
+  {
+    slug: 'mysql',
+    label: 'MySQL',
+    group: 'dialect',
+    file: 'dialect/mysql.md',
+    scope: 'MySQL 8.0–8.4 & InnoDB',
+  },
+  {
+    slug: 'sqlite',
+    label: 'SQLite',
+    group: 'dialect',
+    file: 'dialect/sqlite.md',
+    scope: 'SQLite, D1, & libSQL',
+  },
   // ORMs
   {
     slug: 'prisma',
     label: 'Prisma',
     group: 'orm',
     file: 'orm/prisma.md',
-    scope: 'Prisma 6 / 7 / 8',
+    scope: 'Prisma 6, 7, & 8',
   },
   {
     slug: 'drizzle',
@@ -201,14 +224,14 @@ export const DESLOP_PACKS: readonly DeslopPackMeta[] = [
     label: 'Knex',
     group: 'orm',
     file: 'orm/knex.md',
-    scope: 'Knex 2–3',
+    scope: 'Knex 2–3 & tarn pools',
   },
   {
     slug: 'typeorm',
     label: 'TypeORM',
     group: 'orm',
     file: 'orm/typeorm.md',
-    scope: 'TypeORM 0.3 / 1.1',
+    scope: 'TypeORM 0.3 & 1.1',
   },
   {
     slug: 'sequelize',
@@ -229,7 +252,7 @@ export const DESLOP_PACKS: readonly DeslopPackMeta[] = [
     label: 'Reylo',
     group: 'orm',
     file: 'orm/reylo.md',
-    scope: 'Reylo .sql imports & Migrate',
+    scope: '.sql imports & Migrate',
   },
   // Drivers
   {
@@ -246,7 +269,7 @@ export const DESLOP_PACKS: readonly DeslopPackMeta[] = [
     monoLabel: true,
     group: 'driver',
     file: 'driver/postgres-js.md',
-    scope: 'postgres 3.x / 4.2',
+    scope: 'postgres 3.x & 4.2',
   },
   {
     slug: 'mysql2',
@@ -254,7 +277,7 @@ export const DESLOP_PACKS: readonly DeslopPackMeta[] = [
     monoLabel: true,
     group: 'driver',
     file: 'driver/mysql2.md',
-    scope: 'mysql2 3.x / mysql2/promise',
+    scope: 'mysql2 3.x & promise',
   },
   {
     slug: 'better-sqlite3',
@@ -262,7 +285,7 @@ export const DESLOP_PACKS: readonly DeslopPackMeta[] = [
     monoLabel: true,
     group: 'driver',
     file: 'driver/better-sqlite3.md',
-    scope: 'better-sqlite3',
+    scope: 'Sync SQLite bindings',
   },
   {
     slug: 'node-sqlite',
@@ -278,7 +301,7 @@ export const DESLOP_PACKS: readonly DeslopPackMeta[] = [
     monoLabel: true,
     group: 'driver',
     file: 'driver/libsql.md',
-    scope: '@libsql/client 0.18 (Turso)',
+    scope: 'Turso & libSQL 0.18',
   },
   {
     slug: 'supabase-js',
@@ -286,7 +309,7 @@ export const DESLOP_PACKS: readonly DeslopPackMeta[] = [
     monoLabel: true,
     group: 'driver',
     file: 'driver/supabase-js.md',
-    scope: '@supabase/supabase-js 2.x (PostgREST)',
+    scope: 'PostgREST client 2.x',
   },
   {
     slug: 'planetscale',
@@ -294,29 +317,7 @@ export const DESLOP_PACKS: readonly DeslopPackMeta[] = [
     monoLabel: false,
     group: 'driver',
     file: 'driver/planetscale.md',
-    scope: '@planetscale/database 1.19 / 2.0 (Vitess)',
-  },
-  // Dialects
-  {
-    slug: 'postgres',
-    label: 'Postgres',
-    group: 'dialect',
-    file: 'dialect/postgres.md',
-    scope: 'Postgres 14–18 dialect rules, locks, and diagnostics',
-  },
-  {
-    slug: 'mysql',
-    label: 'MySQL',
-    group: 'dialect',
-    file: 'dialect/mysql.md',
-    scope: 'MySQL 8 and 8.4 dialect equivalents',
-  },
-  {
-    slug: 'sqlite',
-    label: 'SQLite',
-    group: 'dialect',
-    file: 'dialect/sqlite.md',
-    scope: 'SQLite, D1, and libSQL dialect equivalents',
+    scope: 'Vitess HTTP 1.19 & 2.0',
   },
   // Platforms
   {
@@ -324,28 +325,28 @@ export const DESLOP_PACKS: readonly DeslopPackMeta[] = [
     label: 'Cloudflare',
     group: 'platform',
     file: 'platform/cloudflare.md',
-    scope: 'Workers, Hyperdrive, and D1',
+    scope: 'Workers, Hyperdrive, & D1',
   },
   {
     slug: 'vercel',
     label: 'Vercel',
     group: 'platform',
     file: 'platform/vercel.md',
-    scope: 'Fluid compute, waitUntil, and Cron Jobs',
+    scope: 'Fluid compute & Cron Jobs',
   },
   {
     slug: 'nextjs',
     label: 'Next.js',
     group: 'platform',
     file: 'platform/nextjs.md',
-    scope: 'use cache, Route Handlers, and after()',
+    scope: 'use cache & after()',
   },
   {
     slug: 'pgbouncer',
     label: 'PgBouncer',
     group: 'platform',
     file: 'platform/pgbouncer.md',
-    scope: 'Transaction pooling, Supavisor, and Neon',
+    scope: 'Poolers, Supavisor, & Neon',
   },
 ];
 

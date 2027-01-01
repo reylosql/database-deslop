@@ -1,0 +1,17 @@
+{
+  "name": "database-deslop",
+  "owner": {
+    "name": "reylosql"
+  },
+  "metadata": {
+    "description": "Audit and design SQL schemas, migrations, queries, and TypeScript ORM/driver layers across Postgres 14-18, MySQL 8+, and SQLite.",
+    "version": "0.2.0"
+  },
+  "plugins": [
+    {
+      "name": "database-deslop",
+      "source": "./",
+      "description": "Audit, refactor, and design SQL schemas, migrations, queries, and TypeScript ORM/driver layers across Postgres, MySQL, and SQLite."
+    }
+  ]
+}

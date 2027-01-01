@@ -1,0 +1,33 @@
+{
+  "name": "database-deslop",
+  "displayName": "Database Deslop",
+  "version": "0.2.0",
+  "description": "Audit, refactor, and design SQL schemas, migrations, queries, and TypeScript ORM/driver layers across Postgres, MySQL, and SQLite.",
+  "author": {
+    "name": "reylosql"
+  },
+  "homepage": "https://dbdeslop.com",
+  "repository": "https://github.com/reylosql/database-deslop",
+  "license": "MIT",
+  "logo": "assets/logo.svg",
+  "keywords": [
+    "database",
+    "sql",
+    "postgres",
+    "mysql",
+    "sqlite",
+    "migrations",
+    "schema",
+    "orm",
+    "typescript"
+  ],
+  "category": "developer-tools",
+  "tags": [
+    "database",
+    "sql",
+    "migrations",
+    "schema",
+    "code-review"
+  ],
+  "skills": "./skills/"
+}

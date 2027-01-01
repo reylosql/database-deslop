@@ -15,9 +15,44 @@ const SKILL_MD = path.join(SKILL_DIR, "SKILL.md");
 const REFS_DIR = path.join(SKILL_DIR, "references");
 const README_MD = path.join(ROOT, "README.md");
 const CLAUDE_MANIFEST = path.join(ROOT, ".claude-plugin", "marketplace.json");
+const CURSOR_PLUGIN = path.join(ROOT, ".cursor-plugin", "plugin.json");
+const CURSOR_MARKETPLACE = path.join(ROOT, ".cursor-plugin", "marketplace.json");
 const OPENAI_YAML = path.join(SKILL_DIR, "agents", "openai.yaml");
 
 const RULE_RE = /^(\d+)\.\s+\*\*(.+?)\*\*\s+`\[(audit|design)\]`:/gm;
+
+const CURSOR_PLUGIN_KEYS = new Set([
+  "name",
+  "displayName",
+  "description",
+  "version",
+  "minClientVersions",
+  "author",
+  "publisher",
+  "homepage",
+  "repository",
+  "license",
+  "logo",
+  "keywords",
+  "category",
+  "tags",
+  "commands",
+  "agents",
+  "skills",
+  "rules",
+  "hooks",
+  "variables",
+  "mcpServers",
+]);
+const CURSOR_MARKETPLACE_KEYS = new Set(["name", "owner", "metadata", "plugins"]);
+const CURSOR_MARKETPLACE_ENTRY_KEYS = new Set(["name", "source", "description", "minClientVersions"]);
+const CURSOR_CONTACT_KEYS = new Set(["name", "email"]);
+const CURSOR_STRING_OR_ARRAY_PATH_FIELDS = ["rules", "agents", "commands"];
+
+const PLUGIN_NAME_RE = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/;
+const MARKETPLACE_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const SEMVER_RE =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?$/;
 
 function walkFiles(dir, extFilter) {
   const out = [];
@@ -75,8 +110,214 @@ function stripCodeBlocks(mdText) {
   return out;
 }
 
+function isPlainObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readJsonObject(filePath, label, errors) {
+  if (!fs.existsSync(filePath)) {
+    errors.push(`Missing ${label}`);
+    return null;
+  }
+  let data;
+  try {
+    data = JSON.parse(fs.readFileSync(filePath, "utf8"));
+  } catch (err) {
+    errors.push(`${label} invalid JSON: ${err.message}`);
+    return null;
+  }
+  if (!isPlainObject(data)) {
+    errors.push(`${label} must be a JSON object`);
+    return null;
+  }
+  return data;
+}
+
+function isSafeRelativePath(value) {
+  if (typeof value !== "string" || !value.trim()) return false;
+  const normalised = value.replace(/\\/g, "/");
+  if (normalised.startsWith("/") || /^[a-z]:/i.test(normalised)) return false;
+  return !normalised.split("/").includes("..");
+}
+
+function checkAllowedKeys(obj, allowed, label, errors) {
+  for (const key of Object.keys(obj)) {
+    if (!allowed.has(key)) errors.push(`${label}: unexpected property '${key}'`);
+  }
+}
+
+function checkContact(contact, label, errors) {
+  if (!isPlainObject(contact)) {
+    errors.push(`${label} must be an object`);
+    return;
+  }
+  checkAllowedKeys(contact, CURSOR_CONTACT_KEYS, label, errors);
+  if (typeof contact.name !== "string" || !contact.name.trim()) {
+    errors.push(`${label}.name must be a non-empty string`);
+  }
+}
+
+function resolveManifestPath(baseDir, value, label, errors) {
+  if (!isSafeRelativePath(value)) {
+    errors.push(`${label}: ${JSON.stringify(value)} is not a safe relative path`);
+    return null;
+  }
+  const resolved = path.resolve(baseDir, value);
+  if (!fs.existsSync(resolved)) {
+    errors.push(`${label}: '${value}' does not exist`);
+    return null;
+  }
+  return resolved;
+}
+
+function collectStringPaths(value, label, errors) {
+  if (typeof value === "string") return [value];
+  if (!Array.isArray(value)) {
+    errors.push(`${label}: must be a string or an array of strings`);
+    return [];
+  }
+  const paths = [];
+  for (const item of value) {
+    if (typeof item === "string") paths.push(item);
+    else errors.push(`${label}: every entry must be a string`);
+  }
+  return paths;
+}
+
+function hasSkillUnder(dirPath) {
+  if (!fs.statSync(dirPath).isDirectory()) return false;
+  if (fs.existsSync(path.join(dirPath, "SKILL.md"))) return true;
+  return fs.readdirSync(dirPath).some((child) => fs.existsSync(path.join(dirPath, child, "SKILL.md")));
+}
+
+function validateCursorPlugin(pluginDir, expectedName, skillVersion, label, errors) {
+  const plugin = readJsonObject(path.join(pluginDir, ".cursor-plugin", "plugin.json"), label, errors);
+  if (!plugin) return;
+
+  checkAllowedKeys(plugin, CURSOR_PLUGIN_KEYS, label, errors);
+
+  if (typeof plugin.name !== "string" || !PLUGIN_NAME_RE.test(plugin.name)) {
+    errors.push(`${label}: invalid name ${JSON.stringify(plugin.name)}`);
+  } else if (expectedName && plugin.name !== expectedName) {
+    errors.push(`${label}: name '${plugin.name}' != '${expectedName}'`);
+  }
+
+  if (typeof plugin.version !== "string" || !SEMVER_RE.test(plugin.version)) {
+    errors.push(`${label}: invalid semver version ${JSON.stringify(plugin.version)}`);
+  } else if (skillVersion && plugin.version !== skillVersion) {
+    errors.push(`${label}: version '${plugin.version}' != SKILL.md metadata.version '${skillVersion}'`);
+  }
+
+  if (plugin.author !== undefined) checkContact(plugin.author, `${label}: author`, errors);
+
+  if (plugin.logo !== undefined && (typeof plugin.logo !== "string" || !/^https?:\/\//i.test(plugin.logo))) {
+    resolveManifestPath(pluginDir, plugin.logo, `${label}: logo`, errors);
+  }
+
+  if (plugin.skills !== undefined) {
+    const skillPaths = collectStringPaths(plugin.skills, `${label}: skills`, errors);
+    if (Array.isArray(plugin.skills) && plugin.skills.length === 0) {
+      errors.push(`${label}: skills must list at least one path`);
+    }
+    for (const skillPath of skillPaths) {
+      const resolved = resolveManifestPath(pluginDir, skillPath, `${label}: skills`, errors);
+      if (resolved && !hasSkillUnder(resolved)) {
+        errors.push(`${label}: skills: no SKILL.md under '${skillPath}'`);
+      }
+    }
+  }
+
+  for (const field of CURSOR_STRING_OR_ARRAY_PATH_FIELDS) {
+    if (plugin[field] === undefined) continue;
+    for (const value of collectStringPaths(plugin[field], `${label}: ${field}`, errors)) {
+      resolveManifestPath(pluginDir, value, `${label}: ${field}`, errors);
+    }
+  }
+
+  if (plugin.hooks !== undefined && !isPlainObject(plugin.hooks)) {
+    resolveManifestPath(pluginDir, plugin.hooks, `${label}: hooks`, errors);
+  }
+
+  if (plugin.mcpServers !== undefined && !isPlainObject(plugin.mcpServers)) {
+    const entries = Array.isArray(plugin.mcpServers) ? plugin.mcpServers : [plugin.mcpServers];
+    for (const entry of entries) {
+      if (isPlainObject(entry)) continue;
+      resolveManifestPath(pluginDir, entry, `${label}: mcpServers`, errors);
+    }
+  }
+}
+
+function validateCursorMarketplace(skillName, skillVersion, errors) {
+  const label = path.relative(ROOT, CURSOR_MARKETPLACE);
+  const validatedPluginDirs = new Set();
+  const marketplace = readJsonObject(CURSOR_MARKETPLACE, label, errors);
+
+  if (marketplace) {
+    checkAllowedKeys(marketplace, CURSOR_MARKETPLACE_KEYS, label, errors);
+
+    if (typeof marketplace.name !== "string" || !MARKETPLACE_NAME_RE.test(marketplace.name)) {
+      errors.push(`${label}: invalid name ${JSON.stringify(marketplace.name)}`);
+    }
+
+    checkContact(marketplace.owner, `${label}: owner`, errors);
+
+    if (marketplace.metadata !== undefined && !isPlainObject(marketplace.metadata)) {
+      errors.push(`${label}: metadata must be an object`);
+    }
+    const version = marketplace.metadata?.version;
+    if (version !== undefined && skillVersion && version !== skillVersion) {
+      errors.push(`${label}: metadata.version '${version}' != SKILL.md metadata.version '${skillVersion}'`);
+    }
+
+    if (!Array.isArray(marketplace.plugins) || marketplace.plugins.length === 0) {
+      errors.push(`${label}: plugins must be a non-empty array`);
+    } else {
+      const seen = new Set();
+      let listsRootPlugin = false;
+      for (const [i, entry] of marketplace.plugins.entries()) {
+        const entryLabel = `${label}: plugins[${i}]`;
+        if (!isPlainObject(entry)) {
+          errors.push(`${entryLabel} must be an object`);
+          continue;
+        }
+        checkAllowedKeys(entry, CURSOR_MARKETPLACE_ENTRY_KEYS, entryLabel, errors);
+
+        if (typeof entry.name !== "string" || !PLUGIN_NAME_RE.test(entry.name)) {
+          errors.push(`${entryLabel}: invalid name ${JSON.stringify(entry.name)}`);
+        } else if (seen.has(entry.name)) {
+          errors.push(`${entryLabel}: duplicate name '${entry.name}'`);
+        }
+        seen.add(entry.name);
+
+        const sourceDir = resolveManifestPath(ROOT, entry.source, `${entryLabel}: source`, errors);
+        if (!sourceDir) continue;
+        if (!fs.statSync(sourceDir).isDirectory()) {
+          errors.push(`${entryLabel}: source '${entry.source}' is not a directory`);
+          continue;
+        }
+        if (sourceDir === ROOT && entry.name === skillName) listsRootPlugin = true;
+
+        validatedPluginDirs.add(sourceDir);
+        const pluginLabel = path.relative(ROOT, path.join(sourceDir, ".cursor-plugin", "plugin.json"));
+        const expectedPluginName = typeof entry.name === "string" ? entry.name : undefined;
+        validateCursorPlugin(sourceDir, expectedPluginName, skillVersion, pluginLabel, errors);
+      }
+
+      if (skillName && !listsRootPlugin) {
+        errors.push(`${label}: plugins must list '${skillName}' with the repository root as its source`);
+      }
+    }
+  }
+
+  if (!validatedPluginDirs.has(ROOT)) {
+    validateCursorPlugin(ROOT, skillName, skillVersion, path.relative(ROOT, CURSOR_PLUGIN), errors);
+  }
+}
+
 function validate() {
   const errors = [];
+  let skillName;
+  let skillVersion;
 
   if (!fs.existsSync(SKILL_MD)) {
     return { errors: [`Missing ${path.relative(ROOT, SKILL_MD)}`], stats: {} };
@@ -93,16 +334,18 @@ function validate() {
     const nameM = fm.match(/^name:\s*(.+)$/m);
     const descM = fm.match(/^description:\s*(.+)$/m);
     const licM = fm.match(/^license:\s*(.+)$/m);
+    const versionM = fm.match(/^metadata:[ \t]*\n(?:[ \t]+.*\n)*?[ \t]+version:[ \t]*(.+)$/m);
+    skillVersion = versionM?.[1].trim().replace(/^["']|["']$/g, "");
 
     if (!nameM) {
       errors.push("SKILL.md frontmatter missing 'name'");
     } else {
-      const name = nameM[1].trim().replace(/^["']|["']$/g, "");
-      if (name !== path.basename(SKILL_DIR)) {
-        errors.push(`SKILL.md name '${name}' != directory '${path.basename(SKILL_DIR)}'`);
+      skillName = nameM[1].trim().replace(/^["']|["']$/g, "");
+      if (skillName !== path.basename(SKILL_DIR)) {
+        errors.push(`SKILL.md name '${skillName}' != directory '${path.basename(SKILL_DIR)}'`);
       }
-      if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name) || name.length > 64) {
-        errors.push(`Invalid skill name '${name}'`);
+      if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(skillName) || skillName.length > 64) {
+        errors.push(`Invalid skill name '${skillName}'`);
       }
     }
 
@@ -117,6 +360,10 @@ function validate() {
 
     if (!licM) {
       errors.push("SKILL.md frontmatter missing 'license'");
+    }
+
+    if (!skillVersion) {
+      errors.push("SKILL.md frontmatter missing 'metadata.version'");
     }
   }
 
@@ -336,6 +583,10 @@ function validate() {
   } else {
     try {
       const data = JSON.parse(fs.readFileSync(CLAUDE_MANIFEST, "utf8"));
+      const version = data.metadata?.version;
+      if (version && skillVersion && version !== skillVersion) {
+        errors.push(`.claude-plugin/marketplace.json: metadata.version '${version}' != SKILL.md metadata.version '${skillVersion}'`);
+      }
       for (const plugin of data.plugins || []) {
         for (const skillPath of plugin.skills || []) {
           if (!fs.existsSync(path.join(ROOT, skillPath, "SKILL.md"))) {
@@ -347,6 +598,8 @@ function validate() {
       errors.push(`.claude-plugin/marketplace.json invalid JSON: ${err.message}`);
     }
   }
+
+  validateCursorMarketplace(skillName, skillVersion, errors);
 
   if (!fs.existsSync(OPENAI_YAML)) {
     errors.push("Missing skills/database-deslop/agents/openai.yaml");

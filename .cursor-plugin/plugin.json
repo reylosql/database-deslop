@@ -1,7 +1,7 @@
 {
   "name": "database-deslop",
   "displayName": "Database Deslop",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Audit, refactor, and design SQL schemas, migrations, queries, and TypeScript ORM/driver layers across Postgres, MySQL, and SQLite.",
   "author": {
     "name": "reylosql"

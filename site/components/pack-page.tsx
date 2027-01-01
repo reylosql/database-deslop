@@ -131,7 +131,7 @@ function stripToolDialects(target: string): string {
 
 /** Split `*Verified: YYYY-MM-DD (target detail)*` into a crisp date and target note for the spec strip. */
 function parseVerified(raw: string, stripDialects: boolean): { date: string | null; target: string | null } {
-  const match = /^Verified:\s*(\d{4}-\d{2}-\d{2})(?:\s*\((.+)\))?$/i.exec(raw.trim());
+  const match = /^Verified:\s*(\d{4}-\d{2}-\d{2})(?:\s*\(([^)]+)\))?/i.exec(raw.trim());
   if (!match) return { date: null, target: null };
   const rawTarget = match[2]?.trim() ?? null;
   const target = rawTarget ? (stripDialects ? stripToolDialects(rawTarget) : rawTarget) : null;
@@ -239,9 +239,50 @@ export function PackPage({ data }: { data: ParsedPackPage }) {
             {hasToc ? <TocMobile items={tocItems} /> : null}
 
             <div className="ds-md-body">
-              {data.blocks.map((block, i) => (
-                <PackBlock key={i} block={block} />
-              ))}
+              {data.rules.length > 0 ? (
+                <ol className="ds-rule-list ds-pack-rule-list">
+                  {data.rules.map((rule) => {
+                    const num = String(rule.number).padStart(2, '0');
+                    return (
+                      <li key={rule.slug} id={rule.slug} data-scope={rule.tag} className="ds-rule ds-pack-rule">
+                        <h2 className="ds-pack-rule-h2">
+                          <a className="ds-rule-top" href={`#${rule.slug}`}>
+                            <span className="ds-rule-title">
+                              <RichText text={rule.title} />
+                            </span>
+                            <span className="ds-rule-meta">
+                              {rule.tag === 'design' ? (
+                                <span
+                                  className="ds-rule-scope"
+                                  title="Applies to new tables and columns, not existing schema"
+                                >
+                                  design
+                                </span>
+                              ) : null}
+                              <span className="ds-rule-num" aria-label={`Rule ${rule.number}`}>
+                                #{num}
+                              </span>
+                            </span>
+                          </a>
+                        </h2>
+                        <div className="ds-pack-rule-body">
+                          {rule.blocks.map((block, i) => (
+                            <PackBlock key={i} block={block} />
+                          ))}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+              ) : null}
+
+              {data.appendixBlocks.length > 0 ? (
+                <div className="ds-pack-appendix">
+                  {data.appendixBlocks.map((block, i) => (
+                    <PackBlock key={i} block={block} />
+                  ))}
+                </div>
+              ) : null}
             </div>
 
             <nav className="ds-switcher" aria-label="Extension packs">

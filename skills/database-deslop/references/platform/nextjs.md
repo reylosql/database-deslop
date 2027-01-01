@@ -1,15 +1,16 @@
 # Next.js extension pack
 
-*Verified: 2026-12-29 (App Router, `'use cache'`, `unstable_cache`, and `after()`)*
+*Verified: 2027-01-01 (App Router, `'use cache'`, `unstable_cache`, and `after()`)*
 
 Tenant-safe server caching, HTTP cache headers, and post-response checks for Next.js apps.
 
-## Tenant scoping in `'use cache'` and `unstable_cache` (#16)
+## 1. Isolate tenant and user entries in `'use cache'` and `unstable_cache` `[audit]` `#tenant-scoped-caches`
 
-A properly scoped SQL query still leaks across tenants when a shared Next.js server cache omits the tenant from its cache key:
+Core: `#authorize-every-id`. A properly scoped SQL query still leaks across tenants or users when a shared Next.js server cache omits identity from its cache key:
 
 ```ts
-// Bad: cache key omits tenantId, serving tenant A's rows to tenant B
+// Bad: closure captures tenantId with zero cached-function arguments,
+// so keyParts omits tenantId (a tenant tag alone does not isolate)
 const getRecentInvoices = (tenantId: string) =>
   unstable_cache(
     () =>
@@ -18,13 +19,11 @@ const getRecentInvoices = (tenantId: string) =>
         .from(invoices)
         .where(eq(invoices.tenantId, tenantId)),
     ["recent-invoices"],
-    { tags: ["invoices"] },
+    { tags: [`invoices:${tenantId}`] },
   )();
-```
 
-With `cacheComponents: true`, read session context outside `'use cache'`. Pass the tenant as a serializable argument so it joins both the cache key and tag:
-
-```ts
+// Good ('use cache' with cacheComponents: true): read session outside,
+// pass tenantId (and userId for private rows) as explicit arguments
 import { cacheTag } from "next/cache";
 
 export async function getRecentInvoices(tenantId: string) {
@@ -37,24 +36,28 @@ export async function getRecentInvoices(tenantId: string) {
 }
 ```
 
-- **Shared `'use cache'`:** Next.js forbids calling `cookies()` or `headers()` directly inside a shared `'use cache'` function. Read session identity outside, then pass `tenantId` as an explicit argument. Pass `userId` or role too for private rows, and include the tenant in every `cacheTag(...)`.
-- **Private caches:** The `'use cache: private'` directive allows `cookies()` and `headers()` when refactoring isn't practical, and skips cross-request server caching in production. Never assume plain `'use cache'` isolates per-user rows.
-- **Legacy `unstable_cache`:** Include the tenant in both the key-parts array and `tags`. Add the user id or role for private rows.
-- **Find:** `unstable_cache(` and `"use cache"` wrapping tenant-scoped queries without the tenant id in keys, arguments, and `cacheTag`/`tags`.
-- **Clear:** Cached global public data such as an install count or public catalog.
+Keep cache identity distinct from invalidation tags and verify intra-tenant isolation:
 
-## HTTP `Cache-Control` on Route Handlers (#16)
+- **Cache identity vs. invalidation tags:** Next.js `unstable_cache` already incorporates the cached function's serialized arguments into its cache key, so passing `tenantId` as an explicit function argument isolates entries without duplicating it in both `keyParts` and `tags`. By contrast, putting `tenantId` only in `tags` does **not** isolate entries (tags govern invalidation, not lookup), while a shared coarse tag over-evicts without leaking data.
+- **Shared vs. private `'use cache'`:** Next.js forbids calling `cookies()` or `headers()` inside shared `'use cache'`. Read session identity outside and pass `tenantId` (plus `userId` or role for user-private rows) as arguments, scoping `cacheTag(...)` to the tenant. Use `'use cache: private'` when reading `cookies()` or `headers()` directly, which skips cross-request server caching in production.
+- **Intra-tenant testing:** Test cached reads with two users inside the same tenant as well as across two different tenants so owner- or role-scoped queries cannot leak within a tenant.
+- **Find:** Calls to `unstable_cache(` capturing `tenantId` or `userId` in a closure without passing them as function arguments or `keyParts`, `'use cache'` functions omitting `userId` or role on user-private queries, and tenant-scoped caches relying on `tags` alone for isolation.
+- **Clear:** Cached global public data (such as public catalog pages), `'use cache: private'` reads, and cached functions taking explicit `tenantId` (and `userId`/role when private) arguments.
 
-Next.js server caches are separate from browser, CDN, and reverse-proxy HTTP caches:
+## 2. Keep authenticated Route Handlers out of shared HTTP caches `[audit]` `#route-handler-cache-headers`
+
+Core: `#authorize-every-id`. Next.js server caches are separate from browser, CDN, and reverse-proxy HTTP caches:
 
 - **Private responses:** Never return tenant- or user-scoped Route Handler responses with `Cache-Control: public` or `s-maxage`. Send `Cache-Control: private, no-store` for authenticated data.
 - **Global header rules:** Check `next.config` `headers()` and middleware for wildcard patterns like `/api/:path*` that attach shared `s-maxage` headers to authenticated routes.
-- **Find:** `Cache-Control` containing `public` or `s-maxage` on authenticated Route Handlers, server routes, or `next.config` rules.
+- **Find:** Responses setting `Cache-Control` with `public` or `s-maxage` on authenticated Route Handlers, server routes, or broad `next.config` header rules.
+- **Clear:** Authenticated routes returning `Cache-Control: private, no-store`, and `public`/`s-maxage` headers restricted to unauthenticated public endpoints.
 
-## Post-response `after()` and dev pools (#27, #28)
+## 3. Defer `after()` past commit and cache dev pools on `globalThis` `[audit]` `#after-and-dev-pools`
 
-Check post-response callbacks and development hot-reload pool handling:
+Core: `#post-commit-side-effects`, `#pools-errors-and-timeouts`. Check post-response callbacks and development hot-reload pool handling:
 
 - **Post-response `after()`:** Calling `after()` from `next/server` runs work after the response finishes without blocking the client. Invoke `after()` only after the database transaction commits, and never rely on it for required writes or one-time token consumption.
-- **Hot-reload singletons:** Next.js development HMR re-evaluates module scope on edits. Store the singleton `Pool`, `PrismaClient`, or Drizzle client on `globalThis` so reloads don't exhaust connections.
-- **Find:** `after(` called inside a transaction callback or deleting spent tokens, and module-scope database clients without a `globalThis` cache in dev.
+- **Hot-reload singletons:** Next.js development HMR re-evaluates module scope on edits, so store the singleton `Pool`, `PrismaClient`, or Drizzle client on `globalThis` so reloads do not exhaust connections.
+- **Find:** Calls to `after(` inside a transaction callback or deleting spent tokens, and module-scope database clients without a `globalThis` singleton cache in development.
+- **Clear:** Post-commit `after()` calls for non-critical logging or webhooks, and singletons cached on `globalThis` outside production.

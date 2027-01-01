@@ -1,12 +1,15 @@
 // The skill's own Markdown, read at build time (and on each request under the dev server) from
-// `skills/database-deslop/` in this repository: SKILL.md for the landing page, `/index.md` and
-// `/llms.txt`, and each extension pack for its page and its `.md`. Only route loaders import this, so
-// `node:fs` and Shiki never reach the browser's bundle.
+// `skills/database-deslop/` in this repository: SKILL.md for the landing page, `/index.md`,
+// `/llms.txt`, and `/llms-full.txt`; each core guide for `/guides/<file>`; and each extension pack
+// for its page (`/<slug>`) and its `.md`. Only route loaders import this, so `node:fs` and Shiki
+// never reach the browser's bundle.
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
+  DESLOP_CORE_GUIDES,
   DESLOP_PACKS,
   DESLOP_REFS_BASE_URL,
+  findCoreGuide,
   findDeslopPack,
   RULE_COUNT,
   SITE_URL,
@@ -14,6 +17,7 @@ import {
   type DeslopRule,
   type PackDocBlock,
   type PackListItem,
+  type PackRule,
   type PackTocItem,
   type ParsedPackPage,
   type RuleTag,
@@ -21,9 +25,16 @@ import {
 import { highlightCodeBlock } from './highlight';
 
 const PACK_BY_FILE = new Map(DESLOP_PACKS.map((p) => [p.file, p]));
+const GUIDE_BY_FILE = new Map(DESLOP_CORE_GUIDES.map((g) => [g.file, g]));
 
 /** The folders of `references/` whose files are extension packs, each with a page of its own. */
 const PACK_FOLDERS = ['orm', 'driver', 'dialect', 'platform'] as const;
+
+const SKILL_RULE_RE =
+  /^(\d+)\.\s+\*\*(.+?)\*\*\s+`\[(audit|design)\]`\s+`#([a-z0-9]+(?:-[a-z0-9]+)*)`:\s+(.+)$/;
+
+const PACK_RULE_H2_RE =
+  /^##\s+(\d+)\.\s+(.+?)\s+`\[(audit|design)\]`\s+`#([a-z0-9]+(?:-[a-z0-9]+)*)`\s*$/;
 
 /** The skill's folder: the site runs from `site/`, the skill sits beside it under `skills/`. */
 function skillDir(): string {
@@ -62,47 +73,15 @@ function checkPacks(): void {
   }
 }
 
-function slugifyHeading(text: string): string {
+/** GitHub-compatible heading slugger shared with `scripts/validate.mjs`. */
+export function slugifyHeading(text: string): string {
   return text
-    .replace(/``[^`]+``|`([^`]+)`/g, (_, inner: string | undefined) => inner ?? '')
+    .replace(/``([^`]+)``|`([^`]+)`/g, (_, a: string | undefined, b: string | undefined) => a ?? b ?? '')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/&/g, 'and')
+    .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
-
-function stripHeadingRuleRefs(text: string): string {
-  return text.replace(/\s*\(#\d+(?:,\s*#\d+)*\)\s*$/, '').trim();
-}
-
-/** Maps raw Markdown heading anchors (including rule-number suffixes) to cleaned HTML heading ids. */
-function packAnchorMap(relFile: string): Map<string, string> {
-  const map = new Map<string, string>();
-  const usedIds = new Set<string>();
-  const raw = readCanonicalFile(`references/${relFile}`);
-  let inCode = false;
-  for (const line of raw.split(/\r?\n/)) {
-    if (/^`{3,}/.test(line.trim())) {
-      inCode = !inCode;
-      continue;
-    }
-    if (inCode) continue;
-    const m = /^#{2,3}\s+(.+?)\s*$/.exec(line.trim());
-    if (!m) continue;
-    const rawHeading = m[1]!.trim();
-    const cleanHeading = stripHeadingRuleRefs(rawHeading);
-    const base = slugifyHeading(cleanHeading) || 'section';
-    let cleanId = base;
-    if (usedIds.has(cleanId)) {
-      let n = 2;
-      while (usedIds.has(`${base}-${n}`)) n++;
-      cleanId = `${base}-${n}`;
-    }
-    usedIds.add(cleanId);
-    map.set(slugifyHeading(rawHeading), cleanId);
-  }
-  return map;
+    .replace(/[^\w\s-]/g, '')
+    .replace(/ /g, '-');
 }
 
 function stripInlineFormatting(text: string): string {
@@ -116,9 +95,38 @@ function stripInlineFormatting(text: string): string {
     .trim();
 }
 
+/** Splits a GFM table row into cells while preserving pipes inside backtick code spans and `\|`. */
+function parseTableRow(row: string): string[] {
+  const trimmed = row.trim().replace(/^\|/, '').replace(/\|$/, '');
+  const cells: string[] = [];
+  let cur = '';
+  let inCode = false;
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i]!;
+    if (ch === '\\' && trimmed[i + 1] === '|') {
+      cur += '|';
+      i++;
+      continue;
+    }
+    if (ch === '`') {
+      inCode = !inCode;
+      cur += ch;
+      continue;
+    }
+    if (ch === '|' && !inCode) {
+      cells.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
 /**
- * Rewrites relative `references/...` links in `SKILL.md` so `/index.md` and "Copy for your agent"
- * point at each extension pack's `.md` on this site and at GitHub for the core SQL guides.
+ * Rewrites relative `references/...` links in `SKILL.md` so `/index.md` points at each extension
+ * pack's `/<slug>.md` and each core guide's `/guides/<file>` on this site.
  */
 function rewriteSkillLinks(raw: string): string {
   return raw.replace(/\]\(references\/([^)#\s]+)(#[^)\s]+)?\)/g, (_match, rel: string, hash: string | undefined) => {
@@ -127,44 +135,78 @@ function rewriteSkillLinks(raw: string): string {
     if (pack) {
       return `](${SITE_URL}/${pack.slug}.md${suffix})`;
     }
+    const guide = GUIDE_BY_FILE.get(rel);
+    if (guide) {
+      return `](${SITE_URL}${guide.rawUrl}${suffix})`;
+    }
+    return `](${DESLOP_REFS_BASE_URL}/${rel}${suffix})`;
+  });
+}
+
+/** Rewrites relative links inside a core guide (`/guides/<file>`) to absolute `.md` URLs on this site. */
+function rewriteGuideLinks(raw: string): string {
+  return raw.replace(/\]\((?!https?:|mailto:|#)([^)#\s]+)(#[^)\s]+)?\)/g, (_match, rel: string, hash: string | undefined) => {
+    const suffix = hash ?? '';
+    const pack = PACK_BY_FILE.get(rel);
+    if (pack) {
+      return `](${SITE_URL}/${pack.slug}.md${suffix})`;
+    }
+    const guide = GUIDE_BY_FILE.get(rel);
+    if (guide) {
+      return `](${SITE_URL}${guide.rawUrl}${suffix})`;
+    }
     return `](${DESLOP_REFS_BASE_URL}/${rel}${suffix})`;
   });
 }
 
 /**
  * Rewrites relative `../...` links inside an extension pack's `.md` file.
- * - For `mode === 'markdown'` (`/<slug>.md` and the Copy button): sibling packs resolve to
- *   `<site>/<other>.md`, and core guides to their GitHub URLs.
- * - For `mode === 'html'` (the rendered `/<slug>` page): sibling packs resolve to `/<other>`
- *   (checked by `darjeeling-check-links`), and core guides to their GitHub URLs.
+ * - `mode === 'markdown'` (`/<slug>.md`): sibling packs resolve to `<site>/<other>.md`, core guides
+ *   resolve to `<site>/guides/<file>`.
+ * - `mode === 'html'` (`/<slug>`): sibling packs resolve to `/<other>`, core guides resolve to
+ *   `/guides/<file>` (checked by `darjeeling-check-links`).
  */
 function rewritePackLinks(raw: string, mode: 'markdown' | 'html'): string {
-  return raw.replace(
+  let out = raw.replace(
     /\[([^\]]+)\]\(\.\.\/([^)#\s]+)(#[^)\s]+)?\)/g,
     (_match, label: string, rel: string, hash: string | undefined) => {
       const suffix = hash ?? '';
       const pack = PACK_BY_FILE.get(rel);
+      const guide = GUIDE_BY_FILE.get(rel);
       const displayLabel = mode === 'html' ? label.replace(/^\.\.\//, '') : label;
       if (pack) {
-        let htmlSuffix = suffix;
-        if (mode === 'html' && suffix.startsWith('#')) {
-          const mapped = packAnchorMap(pack.file).get(suffix.slice(1));
-          if (mapped) htmlSuffix = `#${mapped}`;
-        }
-        const href = mode === 'html' ? `/${pack.slug}${htmlSuffix}` : `${SITE_URL}/${pack.slug}.md${suffix}`;
+        const href = mode === 'html' ? `/${pack.slug}${suffix}` : `${SITE_URL}/${pack.slug}.md${suffix}`;
+        return `[${displayLabel}](${href})`;
+      }
+      if (guide) {
+        const href = mode === 'html' ? `${guide.rawUrl}${suffix}` : `${SITE_URL}${guide.rawUrl}${suffix}`;
         return `[${displayLabel}](${href})`;
       }
       return `[${displayLabel}](${DESLOP_REFS_BASE_URL}/${rel}${suffix})`;
     },
   );
+  if (mode === 'html') {
+    out = out.replace(/^Core:\s+((?:`#[a-z0-9-]+`(?:,\s*)?)+)\./gm, (_m, refs: string) => {
+      const linked = refs.replace(/`#([a-z0-9-]+)`/g, '[`#$1`](/#$1)');
+      return `Core: ${linked}.`;
+    });
+  }
+  return out;
 }
 
-/** `SKILL.md` with absolute links, for `/index.md`, `/llms.txt` and "Copy for your agent". */
+/** `SKILL.md` with absolute `.md` links, for `/index.md` and `/llms-full.txt`. */
 export function loadSkillMarkdown(): string {
   return rewriteSkillLinks(readCanonicalFile('SKILL.md'));
 }
 
-/** An extension pack's Markdown with absolute links, for `/<slug>.md`, `/llms.txt` and its Copy button. */
+/** A core SQL guide's Markdown with absolute `.md` links, for `/guides/<file>` and `/llms-full.txt`. */
+export function loadGuideMarkdown(fileOrSlug: string): string | null {
+  const guide = findCoreGuide(fileOrSlug);
+  if (!guide) return null;
+  return rewriteGuideLinks(readCanonicalFile(`references/${guide.file}`));
+}
+
+/** An extension pack's Markdown with absolute `.md` links, for `/<slug>.md` and `/llms-full.txt`. */
 export function loadPackMarkdown(slug: string): string | null {
   const pack = findDeslopPack(slug);
   if (!pack) return null;
@@ -176,13 +218,13 @@ export type LoadedDeslopIndex = {
   categories: DeslopCategory[];
 };
 
-/** Parses the categories and their rules verbatim from `SKILL.md`. */
+/** Parses the categories and their slug-anchored rules verbatim from `SKILL.md`. */
 export function loadDeslopIndex(): LoadedDeslopIndex {
   const raw = readCanonicalFile('SKILL.md');
   checkPacks();
 
   const versionMatch = /^\s*version:\s*"([^"]+)"/m.exec(raw);
-  const version = versionMatch?.[1] ?? '0.1.0';
+  const version = versionMatch?.[1] ?? '0.3.0';
 
   const rulesHeader = /^## Rules\b.*$/m.exec(raw);
   if (!rulesHeader || rulesHeader.index === undefined) {
@@ -204,13 +246,14 @@ export function loadDeslopIndex(): LoadedDeslopIndex {
       current = { title: catMatch[1]!, rules: [] };
       continue;
     }
-    const ruleMatch = /^(\d+)\.\s+\*\*(.+?)\*\*\s+`\[(audit|design)\]`:\s+(.+)$/.exec(line);
+    const ruleMatch = SKILL_RULE_RE.exec(line);
     if (ruleMatch && current) {
       current.rules.push({
         number: Number(ruleMatch[1]),
         title: ruleMatch[2]!.trim(),
         tag: ruleMatch[3] as RuleTag,
-        body: ruleMatch[4]!.trim(),
+        slug: ruleMatch[4]!.trim(),
+        body: ruleMatch[5]!.trim(),
       });
     }
   }
@@ -223,7 +266,9 @@ export function loadDeslopIndex(): LoadedDeslopIndex {
     throw new Error(`Parsed ${categories.length} categories and ${totalRules} rules from SKILL.md`);
   }
   if (totalRules !== RULE_COUNT) {
-    throw new Error(`SKILL.md has ${totalRules} rules, and the site's copy states ${RULE_COUNT}: update RULE_COUNT in lib/content.ts and the examples in lib/highlight.ts`);
+    throw new Error(
+      `SKILL.md has ${totalRules} rules, and the site's copy states ${RULE_COUNT}: update RULE_COUNT in lib/content.ts and examples in lib/highlight.ts`,
+    );
   }
 
   return {
@@ -244,61 +289,13 @@ function finalizeCategory(title: string, rules: DeslopRule[]): DeslopCategory {
   };
 }
 
-/**
- * Parses an extension pack's Markdown document into structured blocks with Shiki-highlighted
- * code fences and clean internal/external links.
- */
-export async function loadPackPage(slug: string): Promise<ParsedPackPage | null> {
-  const pack = findDeslopPack(slug);
-  if (!pack) return null;
-
-  const raw = readCanonicalFile(`references/${pack.file}`);
-  const htmlReady = rewritePackLinks(raw, 'html');
-  const lines = htmlReady.split(/\r?\n/);
-
-  let title = `${pack.label} extension pack`;
-  let verified = '';
-  let intro = '';
-  let idx = 0;
-
-  // Skip leading blank lines
-  while (idx < lines.length && lines[idx]!.trim() === '') idx++;
-
-  // H1 title
-  const h1Match = /^#\s+(.+?)\s*$/.exec(lines[idx] ?? '');
-  if (h1Match) {
-    title = h1Match[1]!.trim();
-    idx++;
-  }
-
-  while (idx < lines.length && lines[idx]!.trim() === '') idx++;
-
-  // Optional `*Verified: ...*` subtitle line
-  const verifiedMatch = /^\*(Verified:[^*]+)\*\s*$/.exec(lines[idx] ?? '');
-  if (verifiedMatch) {
-    verified = verifiedMatch[1]!.trim();
-    idx++;
-  }
-
-  while (idx < lines.length && lines[idx]!.trim() === '') idx++;
-
-  // Optional opening intro paragraph before the first H2
-  const introLines: string[] = [];
-  while (
-    idx < lines.length &&
-    lines[idx]!.trim() !== '' &&
-    !/^(#{1,6}\s|```|- |\* |\d+\.\s|>|\|)/.test(lines[idx]!)
-  ) {
-    introLines.push(lines[idx]!.trim());
-    idx++;
-  }
-  if (introLines.length > 0) {
-    intro = introLines.join(' ');
-  }
-
+async function parseBlocks(
+  lines: string[],
+  usedIds: Set<string>,
+  toc: PackTocItem[],
+): Promise<PackDocBlock[]> {
   const blocks: PackDocBlock[] = [];
-  const toc: PackTocItem[] = [];
-  const usedIds = new Set<string>();
+  let idx = 0;
 
   const uniqueId = (headingText: string): string => {
     const base = slugifyHeading(headingText) || 'section';
@@ -332,7 +329,7 @@ export async function loadPackPage(slug: string): Promise<ParsedPackPage | null>
         codeLines.push(lines[idx]!);
         idx++;
       }
-      if (idx < lines.length) idx++; // consume closing ```
+      if (idx < lines.length) idx++;
       const rawCode = codeLines.join('\n');
       blocks.push({
         type: 'code',
@@ -343,11 +340,11 @@ export async function loadPackPage(slug: string): Promise<ParsedPackPage | null>
       continue;
     }
 
-    // H2 / H3 heading
+    // Unnumbered H2 / H3 heading (appendix sections like Diagnostics)
     const headingMatch = /^(#{2,3})\s+(.+?)\s*$/.exec(trimmed);
     if (headingMatch) {
       const level = headingMatch[1]!.length as 2 | 3;
-      const text = stripHeadingRuleRefs(headingMatch[2]!.trim());
+      const text = headingMatch[2]!.trim();
       const id = uniqueId(text);
       blocks.push({ type: 'heading', level, id, text });
       toc.push({
@@ -372,18 +369,11 @@ export async function loadPackPage(slug: string): Promise<ParsedPackPage | null>
 
     // GFM Table
     if (trimmed.startsWith('|') && idx + 1 < lines.length && /^\|[\s:-]+\|/.test(lines[idx + 1]!.trim())) {
-      const parseRow = (row: string) =>
-        row
-          .trim()
-          .replace(/^\|/, '')
-          .replace(/\|$/, '')
-          .split('|')
-          .map((cell) => cell.trim());
-      const headers = parseRow(lines[idx]!);
-      idx += 2; // skip header + separator
+      const headers = parseTableRow(lines[idx]!);
+      idx += 2;
       const rows: string[][] = [];
       while (idx < lines.length && lines[idx]!.trim().startsWith('|')) {
-        rows.push(parseRow(lines[idx]!));
+        rows.push(parseTableRow(lines[idx]!));
         idx++;
       }
       blocks.push({ type: 'table', headers, rows });
@@ -422,7 +412,6 @@ export async function loadPackPage(slug: string): Promise<ParsedPackPage | null>
           stack[stack.length - 1]!.list.push(newItem);
           idx++;
         } else if (/^\s{2,}\S/.test(cur) && items.length > 0) {
-          // Continuation line of the most recent list item
           const topList = stack[stack.length - 1]!.list;
           const lastItem = topList[topList.length - 1];
           if (lastItem) lastItem.text = `${lastItem.text} ${cur.trim()}`;
@@ -452,13 +441,130 @@ export async function loadPackPage(slug: string): Promise<ParsedPackPage | null>
     }
   }
 
+  return blocks;
+}
+
+/**
+ * Parses an extension pack's Markdown into numbered, slug-anchored rules plus any trailing appendix
+ * sections (such as `## Diagnostics`) with Shiki-highlighted code fences.
+ */
+export async function loadPackPage(slug: string): Promise<ParsedPackPage | null> {
+  const pack = findDeslopPack(slug);
+  if (!pack) return null;
+
+  const raw = readCanonicalFile(`references/${pack.file}`);
+  const htmlReady = rewritePackLinks(raw, 'html');
+  const lines = htmlReady.split(/\r?\n/);
+
+  let title = `${pack.label} extension pack`;
+  let verified = '';
+  let intro = '';
+  let idx = 0;
+
+  while (idx < lines.length && lines[idx]!.trim() === '') idx++;
+
+  const h1Match = /^#\s+(.+?)\s*$/.exec(lines[idx] ?? '');
+  if (h1Match) {
+    title = h1Match[1]!.trim();
+    idx++;
+  }
+
+  while (idx < lines.length && lines[idx]!.trim() === '') idx++;
+
+  const verifiedMatch = /^\*(Verified:[^*]+)\*\s*$/.exec(lines[idx] ?? '');
+  if (verifiedMatch) {
+    verified = verifiedMatch[1]!.trim();
+    idx++;
+  }
+
+  while (idx < lines.length && lines[idx]!.trim() === '') idx++;
+
+  const introLines: string[] = [];
+  while (
+    idx < lines.length &&
+    lines[idx]!.trim() !== '' &&
+    !/^(#{1,6}\s|```|- |\* |\d+\.\s|>|\|)/.test(lines[idx]!)
+  ) {
+    introLines.push(lines[idx]!.trim());
+    idx++;
+  }
+  if (introLines.length > 0) {
+    intro = introLines.join(' ');
+  }
+
+  const rules: PackRule[] = [];
+  const appendixRawLines: string[] = [];
+  const toc: PackTocItem[] = [];
+  const usedIds = new Set<string>();
+
+  let currentRule: { number: number; title: string; tag: RuleTag; slug: string; lines: string[] } | null = null;
+  let inAppendix = false;
+  let inCode = false;
+
+  const flushRule = async () => {
+    if (!currentRule) return;
+    usedIds.add(currentRule.slug);
+    const blocks = await parseBlocks(currentRule.lines, usedIds, []);
+    rules.push({
+      number: currentRule.number,
+      slug: currentRule.slug,
+      title: currentRule.title,
+      tag: currentRule.tag,
+      blocks,
+    });
+    toc.push({
+      title: `${String(currentRule.number).padStart(2, '0')}. ${stripInlineFormatting(currentRule.title)}`,
+      url: `#${currentRule.slug}`,
+      depth: 2,
+    });
+    currentRule = null;
+  };
+
+  for (; idx < lines.length; idx++) {
+    const line = lines[idx]!;
+    const trimmed = line.trim();
+    if (/^`{3,}/.test(trimmed)) {
+      inCode = !inCode;
+    }
+
+    if (!inCode) {
+      const ruleH2 = PACK_RULE_H2_RE.exec(trimmed);
+      if (ruleH2) {
+        await flushRule();
+        inAppendix = false;
+        currentRule = {
+          number: Number(ruleH2[1]),
+          title: ruleH2[2]!.trim(),
+          tag: ruleH2[3] as RuleTag,
+          slug: ruleH2[4]!.trim(),
+          lines: [],
+        };
+        continue;
+      }
+      if (/^##\s+/.test(trimmed)) {
+        await flushRule();
+        inAppendix = true;
+      }
+    }
+
+    if (currentRule) {
+      currentRule.lines.push(line);
+    } else if (inAppendix || trimmed !== '') {
+      appendixRawLines.push(line);
+    }
+  }
+  await flushRule();
+
+  const appendixBlocks = appendixRawLines.length > 0 ? await parseBlocks(appendixRawLines, usedIds, toc) : [];
+
   return {
     pack,
     title,
     plainTitle: stripInlineFormatting(title),
     verified,
     intro,
-    blocks,
+    rules,
+    appendixBlocks,
     toc,
     githubUrl: `${DESLOP_REFS_BASE_URL}/${pack.file}`,
     rawUrl: `/${pack.slug}.md`,

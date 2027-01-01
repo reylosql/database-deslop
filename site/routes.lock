@@ -13,6 +13,7 @@
 /pg
 /pgbouncer
 /planetscale
+/postgres
 /postgres-js
 /prisma
 /reylo

@@ -104,7 +104,7 @@
       ]
     },
     {
-      "source": "/(llms\\.txt|.*\\.md)",
+      "source": "/(llms(?:-full)?\\.txt|.*\\.md)",
       "headers": [
         {
           "key": "Content-Type",

@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   DESLOP_CORE_GUIDES,
   DESLOP_INSTALL_TABS,
@@ -9,6 +9,7 @@ import {
   DESLOP_PACKS,
   DESLOP_REPO_URL,
   DESLOP_USAGE_PROMPTS,
+  LEGACY_RULE_REDIRECTS,
   RULE_COUNT,
   TAGLINE,
   type DeslopCategory,
@@ -57,11 +58,26 @@ function RuleDiff({ example }: { example: HighlightedExample }) {
 export type LandingPageProps = {
   version: string;
   categories: DeslopCategory[];
-  examples: Record<number, HighlightedExample>;
+  examples: Record<string, HighlightedExample>;
 };
 
 export function LandingPage({ categories, examples }: LandingPageProps) {
   const [activeInstallId, setActiveInstallId] = useState(DESLOP_INSTALL_TABS[0]!.id);
+
+  // Redirect legacy `#rule-1`..`#rule-33` URLs to their permanent semantic slug anchors.
+  useEffect(() => {
+    const resolveLegacyHash = () => {
+      const raw = window.location.hash.replace(/^#/, '');
+      const targetSlug = LEGACY_RULE_REDIRECTS[raw];
+      if (!targetSlug) return;
+      const el = document.getElementById(targetSlug);
+      window.history.replaceState(null, '', `#${targetSlug}`);
+      el?.scrollIntoView();
+    };
+    resolveLegacyHash();
+    window.addEventListener('hashchange', resolveLegacyHash);
+    return () => window.removeEventListener('hashchange', resolveLegacyHash);
+  }, []);
 
   const activeInstall = DESLOP_INSTALL_TABS.find((t) => t.id === activeInstallId) ?? DESLOP_INSTALL_TABS[0]!;
 
@@ -204,7 +220,7 @@ export function LandingPage({ categories, examples }: LandingPageProps) {
               </div>
             </section>
 
-            {categories.map((category) => (
+            {categories.map((category, categoryIdx) => (
               <section key={category.id} className="ds-section ds-section-chapter" aria-labelledby={category.id}>
                 <div className="ds-section-head">
                   <h2 id={category.id}>
@@ -215,18 +231,35 @@ export function LandingPage({ categories, examples }: LandingPageProps) {
                   <span className="ds-section-range">{category.range}</span>
                 </div>
 
+                {categoryIdx === 0 ? (
+                  <p className="ds-section-intro">
+                    Rules marked <span className="ds-rule-scope-inline">design</span> apply to new tables and columns;
+                    all other rules apply to existing code as well.
+                  </p>
+                ) : null}
+
                 <ol className="ds-rule-list">
                   {category.rules.map((rule) => {
                     const num = String(rule.number).padStart(2, '0');
-                    const example = examples[rule.number];
+                    const example = examples[rule.slug];
                     return (
-                      <li key={rule.number} id={`rule-${rule.number}`} className="ds-rule">
-                        <a className="ds-rule-top" href={`#rule-${rule.number}`}>
+                      <li key={rule.slug} id={rule.slug} data-scope={rule.tag} className="ds-rule">
+                        <a className="ds-rule-top" href={`#${rule.slug}`}>
                           <span className="ds-rule-title">
                             <RichText text={rule.title} />
                           </span>
-                          <span className="ds-rule-num" aria-label={`Rule ${rule.number}`}>
-                            #{num}
+                          <span className="ds-rule-meta">
+                            {rule.tag === 'design' ? (
+                              <span
+                                className="ds-rule-scope"
+                                title="Applies to new tables and columns, not existing schema"
+                              >
+                                design
+                              </span>
+                            ) : null}
+                            <span className="ds-rule-num" aria-label={`Rule ${rule.number}`}>
+                              #{num}
+                            </span>
                           </span>
                         </a>
                         <p className="ds-rule-text">
@@ -250,8 +283,8 @@ export function LandingPage({ categories, examples }: LandingPageProps) {
               </div>
 
               <p className="ds-section-intro">
-                Each ORM, driver, dialect, and platform pack has its own page and <code>.md</code> endpoint, so agents
-                load only what the repository uses.
+                Each ORM, driver, dialect, and platform pack holds its own numbered rules and <code>.md</code>{' '}
+                endpoint, so agents load only what the repository uses.
               </p>
 
               <div className="ds-dir" data-pack-directory="">
@@ -288,13 +321,13 @@ export function LandingPage({ categories, examples }: LandingPageProps) {
               </div>
 
               <div className="ds-core-guides">
-                <span className="ds-core-guides-label">Core SQL reference guides on GitHub:</span>
+                <span className="ds-core-guides-label">Core SQL reference guides (Markdown):</span>
                 <div className="ds-core-guides-list">
                   {DESLOP_CORE_GUIDES.map((guide) => (
                     <a
                       key={guide.file}
                       className="ds-core-guide-link"
-                      href={guide.url}
+                      href={guide.rawUrl}
                       rel="noreferrer noopener"
                       target="_blank"
                     >

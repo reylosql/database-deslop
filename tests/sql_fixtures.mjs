@@ -2,14 +2,15 @@
 /**
  * Executable accept/reject SQL fixture suite across SQLite, Postgres (14-18), and MySQL (8.0/8.4).
  *
- * Zero npm dependencies: uses built-in `node:sqlite` (or `sqlite3` CLI fallback), plus `psql`
- * (when POSTGRES_URL is set) and `mysql` (when MYSQL_URL is set).
+ * Zero npm dependencies: uses built-in `node:sqlite`, plus `psql` (when POSTGRES_URL is set) and
+ * `mysql` (when MYSQL_URL is set).
  *
  * Safety guardrails:
  *   - Never drops a fixed schema or database name; allocates a random `deslop_ci_<8hex>` namespace
  *     and deletes only what this run created.
- *   - Refuses Postgres/MySQL targets unless `--allow-create-db` or `CI=true` is set, and refuses
- *     default ports 5432/3306 unless `--allow-default-port` or `CI=true` is set.
+ *   - Requires explicit `--allow-create-db` AND refuses non-loopback hosts unless
+ *     `--allow-remote-target` is explicitly passed; refuses default ports 5432/3306 unless
+ *     `--allow-default-port` is explicitly passed (never bypassed silently by `CI=true`).
  */
 
 import assert from "node:assert/strict";
@@ -19,21 +20,29 @@ import fs from "node:fs";
 import path from "node:path";
 
 const ROOT = path.resolve(new URL("..", import.meta.url).pathname);
-const PG_PACK_MD = path.join(ROOT, "skills", "database-deslop", "references", "dialects-and-indexing.md");
+const PG_PACK_MD = path.join(ROOT, "skills", "database-deslop", "references", "dialect", "postgres.md");
 
 function randHex() {
   return crypto.randomBytes(4).toString("hex");
 }
 
+function isLoopbackHost(host) {
+  return host === "127.0.0.1" || host === "localhost" || host === "::1";
+}
+
 function checkTargetSafety(urlStr, defaultPort, opts) {
-  if (!opts.allowCreateDb && process.env.CI !== "true") {
+  const engine = defaultPort === 5432 ? "Postgres" : "MySQL";
+  const u = new URL(urlStr);
+  if (!opts.allowCreateDb) {
+    throw new Error(`Refusing to create/drop test schemas on ${engine} without --allow-create-db`);
+  }
+  if (!isLoopbackHost(u.hostname) && !opts.allowRemoteTarget) {
     throw new Error(
-      `Refusing to create/drop test schemas on ${defaultPort === 5432 ? "Postgres" : "MySQL"} without --allow-create-db (or CI=true)`
+      `Refusing non-loopback ${engine} host '${u.hostname}' (pass --allow-remote-target only for an isolated disposable database)`
     );
   }
-  const u = new URL(urlStr);
   const port = Number(u.port || defaultPort);
-  if (port === defaultPort && !opts.allowDefaultPort && process.env.CI !== "true") {
+  if (port === defaultPort && !opts.allowDefaultPort) {
     throw new Error(
       `Refusing default port ${defaultPort} to protect local dev databases (use a throwaway port or pass --allow-default-port)`
     );
@@ -50,8 +59,9 @@ async function testSqlite() {
     create table users (
       id integer primary key,
       email text not null unique,
-      name text not null default '',
+      name text not null check (trim(name, ' ' || char(9) || char(10) || char(13)) <> ''),
       active integer not null default 1 check (active in (0, 1)),
+      preferences text not null default '{}' check (json_valid(preferences)),
       deleted_at text,
       updated_at text not null default '2026-06-01T00:00:00.000Z'
     ) strict;
@@ -76,12 +86,14 @@ async function testSqlite() {
             (
               json_extract(config, '$.channel') is 'email'
               and json_type(config, '$.address') is 'text'
+              and length(trim(json_extract(config, '$.address'))) > 0
               and json_type(config, '$.url') is null
               and json_type(config, '$.secret_id') is null
             )
             or (
               json_extract(config, '$.channel') is 'webhook'
               and json_type(config, '$.url') is 'text'
+              and length(trim(json_extract(config, '$.url'))) > 0
               and json_type(config, '$.secret_id') is 'text'
               and json_type(config, '$.address') is null
             )
@@ -112,16 +124,24 @@ async function testSqlite() {
 
   db.prepare("insert into users (id, email, name) values (7, 'ada@example.com', 'Ada')").run();
 
-  // 1. STRICT + boolean CHECK rejects wrong storage classes, out-of-range ints, NULL
-  for (const badSql of [
-    "insert into users (id, email, active) values (8, 'b@example.com', 'yes')",
-    "insert into users (id, email, active) values (8, 'b@example.com', 2)",
-    "insert into users (id, email, active) values (8, 'b@example.com', null)",
+  // 1. STRICT + boolean CHECK + whitespace CHECK reject bad types, ints, NULL, and blank names
+  for (const [badSql, expectedErr] of [
+    ["insert into users (id, email, name, active) values (8, 'b@example.com', 'B', 'yes')", /cannot store TEXT/i],
+    ["insert into users (id, email, name, active) values (8, 'b@example.com', 'B', 2)", /CHECK constraint/i],
+    ["insert into users (id, email, name, active) values (8, 'b@example.com', 'B', null)", /NOT NULL constraint/i],
+    ["insert into users (id, email, name) values (8, 'b@example.com', '')", /CHECK constraint/i],
+    ["insert into users (id, email, name) values (8, 'b@example.com', char(9) || char(10))", /CHECK constraint/i],
   ]) {
-    assert.throws(() => db.prepare(badSql).run(), `SQLite should reject: ${badSql}`);
+    assert.throws(() => db.prepare(badSql).run(), expectedErr, `SQLite should reject: ${badSql}`);
   }
 
-  // 2. Column-scoped updated_at trigger under recursive_triggers = ON resists stale backward save
+  // 2. Atomic JSON path update preserves sibling keys
+  db.prepare("update users set preferences = json_set(preferences, '$.theme', 'dark') where id = 7").run();
+  db.prepare("update users set preferences = json_set(preferences, '$.locale', 'en-US') where id = 7").run();
+  const prefs = JSON.parse(db.prepare("select preferences from users where id = 7").get().preferences);
+  assert.deepEqual(prefs, { theme: "dark", locale: "en-US" }, "SQLite json_set preserves sibling keys");
+
+  // 3. Column-scoped updated_at trigger under recursive_triggers = ON resists stale backward save
   db.prepare(
     "update users set email = 'ada2@example.com', updated_at = '2020-01-01T00:00:00.000Z' where id = 7"
   ).run();
@@ -135,25 +155,25 @@ async function testSqlite() {
   const rowAfterBackfill = db.prepare("select updated_at from users where id = 7").get();
   assert.equal(rowAfterBackfill.updated_at, "2024-01-02T00:00:00.000Z", "SQLite timestamp-only backfill preserved");
 
-  // 3. Discriminated JSON union CHECK accepts valid payloads and fails closed on invalid ones
+  // 4. Discriminated JSON union CHECK accepts valid payloads and fails closed on invalid/blank ones
   const insNotif = db.prepare("insert into notifications (user_id, config) values (7, ?)");
   insNotif.run('{"channel":"email","address":"ada@example.com"}');
   insNotif.run('{"channel":"webhook","url":"https://example.com","secret_id":"sec_1"}');
   for (const badPayload of [
     "{}",
     '{"channel":"email"}',
+    '{"channel":"email","address":"   "}',
     '{"channel":"webhook","url":"https://example.com"}',
     '{"channel":"email","address":"ada@example.com","url":"https://evil"}',
     "not json",
     "[]",
   ]) {
-    assert.throws(() => insNotif.run(badPayload), `SQLite union CHECK failed open on: ${badPayload}`);
+    assert.throws(() => insNotif.run(badPayload), /CHECK constraint/i, `SQLite union CHECK failed open on: ${badPayload}`);
   }
 
-  // 4. INSERT OR REPLACE cascade hazard vs ON CONFLICT DO UPDATE preservation
+  // 5. INSERT OR REPLACE cascade hazard vs ON CONFLICT DO UPDATE preservation
   const beforeUpsert = db.prepare("select count(*) as c from notifications where user_id = 7").get().c;
   assert.equal(beforeUpsert, 2);
-  // Safe ON CONFLICT DO UPDATE preserves child notifications
   db.prepare(
     "insert into users (email, name) values ('ada2@example.com', 'Ada L.') on conflict (email) do update set name = excluded.name"
   ).run();
@@ -162,7 +182,6 @@ async function testSqlite() {
     2,
     "ON CONFLICT DO UPDATE must preserve child rows"
   );
-  // Unsafe INSERT OR REPLACE deletes and reinserts parent, cascading away child notifications!
   db.prepare("insert or replace into users (email, name) values ('ada2@example.com', 'Ada Replaced')").run();
   assert.equal(
     db.prepare("select count(*) as c from notifications").get().c,
@@ -170,7 +189,7 @@ async function testSqlite() {
     "INSERT OR REPLACE must demonstrate cascade deletion of child notifications"
   );
 
-  // 5. Exclusive-arc FKs
+  // 6. Exclusive-arc FKs
   db.prepare("insert into posts (id) values (1)").run();
   db.prepare("insert into issues (id) values (1)").run();
   db.prepare("insert into comments (post_id, body) values (1, 'on post')").run();
@@ -179,25 +198,26 @@ async function testSqlite() {
     "insert into comments (body) values ('neither')",
     "insert into comments (post_id, issue_id, body) values (1, 1, 'both')",
   ]) {
-    assert.throws(() => db.prepare(badComment).run(), `SQLite exclusive arc should reject: ${badComment}`);
+    assert.throws(() => db.prepare(badComment).run(), /CHECK constraint/i, `SQLite exclusive arc should reject: ${badComment}`);
   }
 
-  // 6. Duplicate-safe json_each list membership
+  // 7. Duplicate-safe json_each list membership
   const uid = db.prepare("select id from users where email = 'ada2@example.com'").get().id;
   const dupRows = db
     .prepare("select id from users where id in (select cast(value as integer) from json_each(?))")
     .all(`[${uid}, ${uid}]`);
   assert.equal(dupRows.length, 1, "SQLite json_each duplicate-safe membership");
 
-  // 7. Partial unique index
+  // 8. Partial unique index
   db.prepare("insert into payment_methods (user_id, is_default) values (?, 0), (?, 0), (?, 1)").run(uid, uid, uid);
   assert.throws(
     () => db.prepare("insert into payment_methods (user_id, is_default) values (?, 1)").run(uid),
+    /UNIQUE constraint/i,
     "SQLite partial unique index should reject second default"
   );
 
-  // 8. Null-safe IS NOT (unlike !=, IS NOT keeps NULL rows)
-  db.prepare("insert into users (id, email, deleted_at) values (99, 'archived@example.com', '2026-01-01')").run();
+  // 9. Null-safe IS NOT (unlike !=, IS NOT keeps NULL rows)
+  db.prepare("insert into users (id, email, name, deleted_at) values (99, 'archived@example.com', 'Arch', '2026-01-01')").run();
   const isNotCount = db
     .prepare("select count(*) as c from users where deleted_at is not '2026-01-01'")
     .get().c;
@@ -207,7 +227,7 @@ async function testSqlite() {
   assert.equal(isNotCount, 1, "SQLite IS NOT must include NULL deleted_at row");
   assert.equal(neqCount, 0, "SQLite != drops NULL rows");
 
-  // 9. Foreign key integrity check
+  // 10. Foreign key integrity check
   const fkIssues = db.prepare("pragma foreign_key_check").all();
   assert.deepEqual(fkIssues, [], "SQLite foreign_key_check");
 
@@ -219,7 +239,7 @@ async function testSqlite() {
 function runPsql(url, sql, { expectSqlstate = null } = {}) {
   const wrapped = `\\set VERBOSITY verbose\n${sql}`;
   try {
-    const out = execFileSync("psql", [url, "-v", "ON_ERROR_STOP=1", "-q", "-t", "-A"], {
+    const out = execFileSync("psql", [url, "-X", "-v", "ON_ERROR_STOP=1", "-q", "-t", "-A"], {
       input: wrapped,
       encoding: "utf8",
       stdio: ["pipe", "pipe", "pipe"],
@@ -248,6 +268,7 @@ function testPostgres(url) {
   const schema = `deslop_ci_${suffix}`;
   const appRole = `deslop_app_${suffix}`;
   const ownerRole = `deslop_own_${suffix}`;
+  let createdRoles = false;
 
   const verNum = Number(runPsql(url, "show server_version_num;"));
   const verStr = runPsql(url, "show server_version;");
@@ -256,7 +277,7 @@ function testPostgres(url) {
 
   runPsql(url, `create schema ${schema};`);
   try {
-    // 1. Core tables, composite tenant FKs, triggers, case-insensitive email unique index
+    // 1. Core tables, composite tenant FKs, whitespace CHECK, triggers, case-insensitive email unique index
     runPsql(
       url,
       `
@@ -266,7 +287,7 @@ function testPostgres(url) {
       create table projects (
         id bigint generated by default as identity primary key,
         tenant_id bigint not null references tenants (id),
-        name text not null,
+        name text not null check (btrim(name, E' \\t\\r\\n') <> ''),
         unique (tenant_id, id)
       );
       create table tasks (
@@ -280,7 +301,8 @@ function testPostgres(url) {
 
       create table accounts (
         id bigint primary key,
-        balance_cents bigint not null check (balance_cents >= 0)
+        balance_cents bigint not null check (balance_cents >= 0),
+        preferences jsonb not null default '{}'::jsonb
       );
       insert into accounts (id, balance_cents) values (1, 1000);
 
@@ -313,6 +335,29 @@ function testPostgres(url) {
       `
     );
 
+    // Whitespace CHECK rejects tabs and newlines (unlike 1-arg btrim)
+    runPsql(url, `insert into ${schema}.projects (tenant_id, name) values (1, E'\\t\\n');`, {
+      expectSqlstate: "23514",
+    });
+
+    // Atomic jsonb_set + FOR NO KEY UPDATE preserve sibling keys
+    runPsql(
+      url,
+      `
+      begin;
+      select id from ${schema}.accounts where id = 1 for no key update;
+      update ${schema}.accounts
+      set preferences = jsonb_set(coalesce(preferences, '{}'::jsonb), '{theme}', to_jsonb('dark'::text), true)
+      where id = 1;
+      update ${schema}.accounts
+      set preferences = jsonb_set(coalesce(preferences, '{}'::jsonb), '{locale}', to_jsonb('en-US'::text), true)
+      where id = 1;
+      commit;
+      `
+    );
+    const pgPrefs = JSON.parse(runPsql(url, `select preferences::text from ${schema}.accounts where id = 1;`));
+    assert.deepEqual(pgPrefs, { theme: "dark", locale: "en-US" }, "PG jsonb_set preserves sibling keys");
+
     // Composite tenant FK blocks cross-tenant link (23503)
     runPsql(url, `insert into ${schema}.tasks (tenant_id, project_id, title) values (1, 20, 'cross');`, {
       expectSqlstate: "23503",
@@ -324,7 +369,6 @@ function testPostgres(url) {
       const afterDel = runPsql(url, `select tenant_id || ':' || coalesce(project_id::text, 'NULL') from ${schema}.tasks;`);
       assert.equal(afterDel, "1:NULL", "PG 15+ ON DELETE SET NULL (project_id) preserves tenant_id");
 
-      // Prove bare ON DELETE SET NULL fails on NOT NULL tenant_id!
       runPsql(
         url,
         `
@@ -402,6 +446,67 @@ function testPostgres(url) {
     assert.equal(negDebit, "", "PG negative debit updates 0 rows");
     assert.equal(runPsql(url, `select balance_cents from ${schema}.accounts where id = 1;`), "1000");
 
+    // Poison-pill max_attempts guard stops reclaiming exhausted jobs
+    runPsql(
+      url,
+      `
+      set search_path to ${schema}, public;
+      create table jobs (
+        id bigint generated by default as identity primary key,
+        status text not null check (status in ('queued', 'running', 'done', 'dead')),
+        attempts integer not null default 0,
+        max_attempts integer not null default 3,
+        run_at timestamptz not null default now(),
+        locked_until timestamptz
+      );
+      insert into jobs (status, attempts, max_attempts, locked_until)
+      values ('running', 3, 3, now() - interval '10 minutes');
+      `
+    );
+    const exhaustedClaim = runPsql(
+      url,
+      `
+      with next_job as (
+        select id from ${schema}.jobs
+        where attempts < max_attempts
+          and ((status = 'queued' and run_at <= now())
+            or (status = 'running' and locked_until <= now()))
+        order by run_at, id for update skip locked limit 1
+      )
+      update ${schema}.jobs j set status = 'running', attempts = attempts + 1
+      from next_job where j.id = next_job.id returning j.id;
+      `
+    );
+    assert.equal(exhaustedClaim, "", "PG queue claim must not reclaim attempts >= max_attempts");
+
+    // timestamp(3) -> timestamptz (no rewrite under UTC) vs timestamp(3) -> timestamptz(3) (rewrites!)
+    runPsql(
+      url,
+      `
+      set search_path to ${schema}, public;
+      create table ts_no_rewrite (id int primary key, created_at timestamp(3) not null);
+      create table ts_does_rewrite (id int primary key, created_at timestamp(3) not null);
+      insert into ts_no_rewrite values (1, '2026-01-01 00:00:00.123');
+      insert into ts_does_rewrite values (1, '2026-01-01 00:00:00.123');
+      `
+    );
+    const rfnBefore1 = runPsql(url, `select relfilenode from pg_class where oid = '${schema}.ts_no_rewrite'::regclass;`);
+    const rfnBefore2 = runPsql(url, `select relfilenode from pg_class where oid = '${schema}.ts_does_rewrite'::regclass;`);
+    runPsql(
+      url,
+      `
+      begin;
+      set local time zone 'UTC';
+      alter table ${schema}.ts_no_rewrite alter column created_at type timestamptz;
+      alter table ${schema}.ts_does_rewrite alter column created_at type timestamptz(3);
+      commit;
+      `
+    );
+    const rfnAfter1 = runPsql(url, `select relfilenode from pg_class where oid = '${schema}.ts_no_rewrite'::regclass;`);
+    const rfnAfter2 = runPsql(url, `select relfilenode from pg_class where oid = '${schema}.ts_does_rewrite'::regclass;`);
+    assert.equal(rfnAfter1, rfnBefore1, "timestamp(3) -> unbounded timestamptz under UTC skips table rewrite");
+    assert.notEqual(rfnAfter2, rfnBefore2, "timestamp(3) -> timestamptz(3) triggers a full table rewrite");
+
     // NOT VALID -> repair -> VALIDATE + idempotent DO block
     runPsql(
       url,
@@ -452,7 +557,7 @@ function testPostgres(url) {
       { expectSqlstate: "55P04" }
     );
 
-    // PG 18+: VIRTUAL generated columns cannot be indexed (0A000)
+    // PG 18+: VIRTUAL generated columns cannot be indexed (0A000) & NOT NULL NOT VALID works
     if (isPg18Plus) {
       runPsql(
         url,
@@ -460,8 +565,12 @@ function testPostgres(url) {
         create table ${schema}.virt_t (
           id int primary key,
           email text not null,
-          email_lower text generated always as (lower(email)) virtual
+          email_lower text generated always as (lower(email)) virtual,
+          note text
         );
+        insert into ${schema}.virt_t (id, email, note) values (1, 'a@b.com', 'ok');
+        alter table ${schema}.virt_t add constraint virt_t_note_nn not null note not valid;
+        alter table ${schema}.virt_t validate constraint virt_t_note_nn;
         `
       );
       runPsql(url, `create index virt_t_idx on ${schema}.virt_t (email_lower);`, {
@@ -475,6 +584,12 @@ function testPostgres(url) {
       `
       create role ${ownerRole} nologin nobypassrls;
       create role ${appRole} nologin nobypassrls;
+      `
+    );
+    createdRoles = true;
+    runPsql(
+      url,
+      `
       grant all on schema ${schema} to ${ownerRole};
       grant usage on schema ${schema} to ${appRole};
 
@@ -502,14 +617,12 @@ function testPostgres(url) {
       `
     );
 
-    // Without FORCE RLS, the non-superuser table owner sees BOTH tenants!
     const ownerLeak = runPsql(
       url,
       `set role ${ownerRole}; begin; select set_config('app.tenant_id', '1', true); select count(*) from ${schema}.documents; commit; reset role;`
     );
     assert.equal(ownerLeak.split("\n").pop(), "2", "Table owner without FORCE RLS bypasses policy (proves hazard)");
 
-    // With FORCE RLS, table owner sees only tenant 1
     runPsql(url, `alter table ${schema}.documents force row level security;`);
     const ownerForced = runPsql(
       url,
@@ -517,7 +630,6 @@ function testPostgres(url) {
     );
     assert.equal(ownerForced.split("\n").pop(), "1", "FORCE RLS enforces policy on table owner");
 
-    // App role sees 1 row inside SET LOCAL tx and 0 rows (no 22P02 cast error!) after commit
     const targetRel = isPg15Plus ? `${schema}.active_documents` : `${schema}.documents`;
     const rlsOut = runPsql(
       url,
@@ -525,18 +637,18 @@ function testPostgres(url) {
     );
     assert.deepEqual(rlsOut.split("\n"), ["1", "1", "0"], "PG RLS + NULLIF after SET LOCAL");
 
-    // Cross-tenant UPDATE blocked by WITH CHECK (42501)
     runPsql(
       url,
       `set role ${appRole}; begin; select set_config('app.tenant_id', '1', true); update ${schema}.documents set tenant_id = 2 where id = 1; commit;`,
       { expectSqlstate: "42501" }
     );
 
-    // Extract and execute the unindexed-FK SQL query directly from references/engine/postgres.md
+    // Extract and execute the unindexed-FK SQL query directly from references/dialect/postgres.md
     runPsql(
       url,
       `
       set search_path to ${schema}, public;
+      create table p_one (id int primary key);
       create table p_pair (a int, b int, primary key (a, b));
       create table c_perm (id int primary key, a int, b int, foreign key (a, b) references p_pair (a, b));
       create index c_perm_ba_idx on c_perm (b, a);
@@ -544,12 +656,19 @@ function testPostgres(url) {
       create index c_inc_a_inc_b_idx on c_inc (a) include (b);
       create table c_part (id int primary key, a int, b int, foreign key (a, b) references p_pair (a, b));
       create index c_part_ab_idx on c_part (a, b) where a is not null;
+      create table c_brin (id int primary key, p_id int references p_one (id));
+      create index c_brin_p_id_idx on c_brin using brin (p_id);
+      create table c_hash (id int primary key, p_id int references p_one (id));
+      create index c_hash_p_id_idx on c_hash using hash (p_id);
+      create table c_pt (id int, p_id int references p_one (id)) partition by range (id);
+      create table c_pt_1 partition of c_pt for values from (0) to (100);
+      create index c_pt_1_p_id_idx on c_pt_1 (p_id);
       `
     );
     const pgDoc = fs.readFileSync(PG_PACK_MD, "utf8");
     const sqlBlocks = [...pgDoc.matchAll(/```sql\n([\s\S]*?)```/g)].map((m) => m[1]);
     const inspectSql = sqlBlocks.find((b) => b.includes("has_partial_index"));
-    assert.ok(inspectSql, "dialects-and-indexing.md must contain the unindexed-FK SQL diagnostic query");
+    assert.ok(inspectSql, "dialect/postgres.md must contain the unindexed-FK SQL diagnostic query");
     const inspectOut = runPsql(url, inspectSql);
     const matchingLines = inspectOut
       .split("\n")
@@ -560,26 +679,28 @@ function testPostgres(url) {
       });
     assert.deepEqual(
       matchingLines,
-      [`${schema}.c_inc:f`, `${schema}.c_part:t`],
-      "postgres.md unindexed-FK query must clear (b,a), catch INCLUDE, and flag partial"
+      [`${schema}.c_brin:f`, `${schema}.c_inc:f`, `${schema}.c_part:t`],
+      "dialect/postgres.md unindexed-FK query must clear (b,a), hash, and indexed leaf partitions, while flagging BRIN, INCLUDE, and partial"
     );
 
     console.log(`PASS postgres (${verStr})`);
   } finally {
     runPsql(url, `drop schema if exists ${schema} cascade;`);
-    runPsql(
-      url,
-      `do $$ begin
-         if exists (select 1 from pg_roles where rolname = '${appRole}') then
-           execute 'drop owned by ${appRole} cascade';
-           execute 'drop role ${appRole}';
-         end if;
-         if exists (select 1 from pg_roles where rolname = '${ownerRole}') then
-           execute 'drop owned by ${ownerRole} cascade';
-           execute 'drop role ${ownerRole}';
-         end if;
-       end $$;`
-    );
+    if (createdRoles) {
+      runPsql(
+        url,
+        `do $$ begin
+           if exists (select 1 from pg_roles where rolname = '${appRole}') then
+             execute 'drop owned by ${appRole} cascade';
+             execute 'drop role ${appRole}';
+           end if;
+           if exists (select 1 from pg_roles where rolname = '${ownerRole}') then
+             execute 'drop owned by ${ownerRole} cascade';
+             execute 'drop role ${ownerRole}';
+           end if;
+         end $$;`
+      );
+    }
   }
 }
 
@@ -643,7 +764,7 @@ function testMysql(urlStr) {
         user_id bigint not null,
         config json not null,
         foreign key (user_id) references users (id),
-        check (json_schema_valid('{
+        constraint notifications_config_chk check (json_schema_valid('{
           "type": "object",
           "oneOf": [
             {
@@ -703,8 +824,26 @@ function testMysql(urlStr) {
     mq(`use ${db}; insert into user_sessions (user_id, token) values (7, 'abc');`);
     assert.equal(mq(`use ${db}; select count(*) from user_sessions where user_id = 7;`), "2");
 
-    // 2. ON DUPLICATE KEY UPDATE preserves child sessions; REPLACE INTO cascades them away!
-    mq(`use ${db}; insert into users (email, name) values ('ada@example.com', 'Ada L.') on duplicate key update name = values(name);`);
+    // 2. Reject bad JSON Schema BEFORE REPLACE INTO deletes user 7 — assert exact CHECK error 3819!
+    for (const badJson of [
+      "{}",
+      '{"channel":"email"}',
+      '{"channel":"webhook","url":"https://x"}',
+      '{"channel":"email","address":"a@b.com","extra":1}',
+    ]) {
+      const errOut = mq(`use ${db}; insert into notifications (user_id, config) values (7, '${badJson}');`, {
+        expectCode: 3819,
+      });
+      assert.ok(
+        errOut.includes("notifications_config_chk"),
+        `Expected notifications_config_chk violation for ${badJson}, got: ${errOut}`
+      );
+    }
+
+    // 3. ON DUPLICATE KEY UPDATE (row alias, not deprecated VALUES()) preserves children; REPLACE INTO cascades them!
+    mq(
+      `use ${db}; insert into users (email, name) values ('ada@example.com', 'Ada L.') as incoming on duplicate key update name = incoming.name;`
+    );
     assert.equal(
       mq(`use ${db}; select count(*) from user_sessions where user_id = 7;`),
       "2",
@@ -718,37 +857,29 @@ function testMysql(urlStr) {
       "REPLACE INTO demonstrates cascade deletion of child rows"
     );
 
-    // 3. CHECK + mutating FK action (ON DELETE SET NULL) rejected with 3823 in MySQL 8
+    // 4. CHECK + mutating FK action (ON DELETE SET NULL) rejected with 3823 in MySQL 8
     mq(
       `use ${db}; create table bad_chk (id bigint primary key, p_id bigint, foreign key (p_id) references posts (id) on delete set null, check (p_id > 0));`,
       { expectCode: 3823 }
     );
 
-    // 4. MariaDB-only syntax fails with 1064 on MySQL 8.4
+    // 5. MariaDB-only syntax fails with 1064 on MySQL 8.4
     mq(`use ${db}; insert into issues (id) values (99) returning id;`, { expectCode: 1064 });
     mq(`use ${db}; create index if not exists posts_idx2 on posts (created_at);`, { expectCode: 1064 });
 
-    // 5. Reject bad JSON Schema, exclusive-arc, and second default payment method
-    for (const badJson of [
-      "{}",
-      '{"channel":"email"}',
-      '{"channel":"webhook","url":"https://x"}',
-      '{"channel":"email","address":"a@b.com","extra":1}',
-    ]) {
-      mq(`use ${db}; insert into notifications (user_id, config) values (7, '${badJson}');`, { expectFail: true });
-    }
+    // 6. Reject exclusive-arc violations and second default payment method
     mq(`use ${db}; insert into comments (body) values ('neither');`, { expectCode: 3819 });
     mq(`use ${db}; insert into comments (post_id, issue_id, body) values (1, 1, 'both');`, { expectCode: 3819 });
     mq(`use ${db}; insert into payment_methods (user_id, is_default) values (7, true);`, { expectCode: 1062 });
 
-    // 6. Duplicate-safe JSON_TABLE membership
+    // 7. Duplicate-safe JSON_TABLE membership
     const uId = mq(`use ${db}; select id from users where email = 'ada@example.com';`);
     const dupOut = mq(
       `use ${db}; select id from users where id in (select ids.id from json_table('[${uId}, ${uId}]', '$[*]' columns (id bigint path '$')) as ids);`
     );
     assert.equal(dupOut, uId, "MySQL json_table duplicate-safe membership");
 
-    // 7. Real EXPLAIN access_type check: expanded OR uses `range`, tuple form falls back to `index`
+    // 8. Real EXPLAIN access_type check: expanded OR uses `range`, tuple form falls back to `index`
     mq(`
       use ${db};
       insert into posts (id, created_at)
@@ -802,37 +933,34 @@ function testMysql(urlStr) {
 async function main() {
   const args = new Set(process.argv.slice(2));
   const opts = {
-    requireAll: args.has("--require-all"),
     allowCreateDb: args.has("--allow-create-db"),
     allowDefaultPort: args.has("--allow-default-port"),
+    allowRemoteTarget: args.has("--allow-remote-target"),
+    requireAll: args.has("--require-all"),
   };
 
   await testSqlite();
 
-  const pgUrl = process.env.POSTGRES_URL;
-  if (pgUrl) {
-    checkTargetSafety(pgUrl, 5432, opts);
-    testPostgres(pgUrl);
+  if (process.env.POSTGRES_URL) {
+    checkTargetSafety(process.env.POSTGRES_URL, 5432, opts);
+    testPostgres(process.env.POSTGRES_URL);
   } else if (opts.requireAll) {
-    console.error("ERROR: POSTGRES_URL not set");
-    process.exit(1);
+    throw new Error("--require-all passed but POSTGRES_URL is not set");
   } else {
     console.log("SKIP postgres (set POSTGRES_URL + --allow-create-db to run)");
   }
 
-  const mysqlUrl = process.env.MYSQL_URL;
-  if (mysqlUrl) {
-    checkTargetSafety(mysqlUrl, 3306, opts);
-    testMysql(mysqlUrl);
+  if (process.env.MYSQL_URL) {
+    checkTargetSafety(process.env.MYSQL_URL, 3306, opts);
+    testMysql(process.env.MYSQL_URL);
   } else if (opts.requireAll) {
-    console.error("ERROR: MYSQL_URL not set");
-    process.exit(1);
+    throw new Error("--require-all passed but MYSQL_URL is not set");
   } else {
     console.log("SKIP mysql (set MYSQL_URL + --allow-create-db to run)");
   }
 }
 
 main().catch((err) => {
-  console.error(err.stack || err.message);
+  console.error(err.stack || err.message || err);
   process.exit(1);
 });

@@ -1,42 +1,51 @@
 # Prisma extension pack
 
-*Verified: 2026-12-14 (Prisma 6 and 7; Postgres, MySQL, and SQLite)*
+*Verified: 2027-01-01 (Prisma 8.0 on Postgres) and 2026-12-14 (Prisma 6 and 7; Postgres, MySQL, and SQLite)*
 
-Schema, transaction, migration, and query checks for Prisma Client, Prisma Migrate, and raw SQL queries.
+Schema, transaction, migration, and query checks across Prisma 6, 7, and 8 — check the version first, since `contract.prisma` and `@prisma/orm-postgres` mark the Prisma 8 rewrite while `@prisma/client` marks Prisma 6 or 7.
 
-## Dropped `undefined` filters (#17)
+## 1. Guard against dropped filters and unscoped writes `[audit]` `#dropped-filters`
 
-Unless `strictUndefinedChecks` is on, Prisma omits any `where:` field set to `undefined`, so a missing tenant id widens the query:
+Core: `#missing-filter-values`. Prisma 6 and 7 omit any `where:` field set to `undefined` at any depth unless `strictUndefinedChecks` is enabled, so a missing tenant id widens the write:
 
 ```ts
-// Deletes every draft invoice if req.user?.tenantId is undefined
+// Prisma 6 and 7: deletes every draft when tenantId is undefined
 await prisma.invoice.deleteMany({
   where: { tenantId: req.user?.tenantId, status: "draft" },
 });
 ```
 
-Parse scoping values into required variables before building the query. Attach optional branches only when present, or pass `Prisma.skip` when omitting a field intentionally; see [access-and-tenancy.md](../access-and-tenancy.md#missing-filter-values-17) for relation-filter edge cases.
+Prisma 8's `db.orm` throws `ORM.ARGUMENT_INVALID` on `undefined` filters and refuses writes with no filter (`ORM.WHERE_MISSING`), yet two gaps remain:
 
-- **Find:** `previewFeatures` in `generator client` (for `strictUndefinedChecks`), optional properties or nullable session fields passed to `where:`, and every `new PrismaClient()` call with its extensions.
-- **Clear:** Values already validated as required by a schema parser.
+- **Conditional scopes on Prisma 8:** Writing `.with((q) => tenantId !== undefined && q.where({ tenantId }))` drops the tenant scope whenever another filter is present.
+- **Unfiltered `db.sql` writes:** Updating or deleting through `db.sql` with no `.where(...)` hits every row in the table.
+- **Required scoping values:** Parse scoping values into required variables before building the query, attach optional branches only when present, or pass `Prisma.skip` on Prisma 6 and 7 when omitting a field intentionally; see [access-and-tenancy.md](../access-and-tenancy.md#missing-filter-values) for relation-filter edge cases.
+- **Find:** Optional or nullable session fields passed into `where:`, missing `strictUndefinedChecks` in `generator client`, Prisma 8 `.with(...)` guards around required tenant filters, and `db.sql` updates or deletes without `.where(`.
+- **Clear:** Required scoping values parsed before the query, and Prisma 8 `db.orm` calls whose tenant predicate sits unconditionally in `.where(...)`.
 
-## Raw SQL (#18)
+## 2. Parameterize raw SQL and escape `LIKE` wildcards `[audit]` `#raw-sql-and-like`
 
-Prisma's unsafe raw methods interpolate input straight into SQL; use tagged templates and an allowlist for dynamic identifiers instead:
+Core: `#parameterize-raw-sql`, `#index-usable-predicates`. Prisma's unsafe raw helpers splice strings straight into SQL, and its string filters leave `LIKE` wildcards unescaped. Use tagged templates and fixed identifier allowlists:
 
 | Avoid | Use |
 | --- | --- |
-| `$queryRawUnsafe`, `$executeRawUnsafe`, `Prisma.raw(input)` | `` prisma.$queryRaw`...` `` or `Prisma.sql` |
+| `$queryRawUnsafe`, `$executeRawUnsafe`, `Prisma.raw(input)` | Tagged `` prisma.$queryRaw`...` ``, `Prisma.sql`, or Prisma 8 `` db.raw.sql`...` `` |
 | Interpolated `IN (...)` lists | `Prisma.join(ids)` |
-| Dynamic `ORDER BY` strings from requests | A fixed `Record<string, Prisma.Sql>` lookup |
+| Dynamic `ORDER BY` strings from requests | Fixed `Record<string, Prisma.Sql>` or `switch` lookup |
 
-## Interactive transactions (#21, #27)
+Trace every raw escape hatch and string filter back to its input before flagging it:
 
-Route every query inside `$transaction(async (tx) => ...)` through `tx`, and keep network calls (Stripe, email, HTTP APIs) outside the callback:
+- **Parameterized `*Unsafe` calls:** Both `$queryRawUnsafe` and `$executeRawUnsafe` accept separate parameter arguments, so verify whether user input reaches the SQL string itself before raising a finding.
+- **Unescaped `LIKE` wildcards:** Prisma's `contains:` and `startsWith:` filters do not escape `%` or `_` in user input (and emit no `ESCAPE '\'` clause on SQLite), allowing `%` to match every row and trigger full scans.
+- **Find:** Calls to `$queryRawUnsafe`, `$executeRawUnsafe`, or `Prisma.raw(` interpolating request data, plus unescaped user input passed into `contains:` or `startsWith:`.
+- **Clear:** Constant SQL strings, closed-set allowlisted identifiers, parameterized `*Unsafe` calls with no interpolated user input, and `LIKE` inputs escaped explicitly (with `ESCAPE` on SQLite).
+
+## 3. Scope transactions, timeouts, guarded writes, and upserts `[audit]` `#transactions-and-guarded-writes`
+
+Core: `#single-transaction-handle`, `#guarded-writes`, `#safe-upserts`, `#post-commit-side-effects`. Route every query inside an interactive transaction through the transaction handle, and keep network calls like Stripe, email, and HTTP APIs outside the callback:
 
 ```ts
-// Bad: no tx parameter means every write commits on the outer client,
-// and an HTTP call inside $transaction hits the 5s timeout (P2028)
+// Bad: outer prisma commits at once; HTTP call holds locks
 await prisma.$transaction(async () => {
   await prisma.order.update({ where: { id }, data: { status: "paid" } });
   await sendReceiptEmail(order);
@@ -49,45 +58,52 @@ await prisma.$transaction(async (tx) => {
 await sendReceiptEmail(order);
 ```
 
-Interactive transactions default to a 2-second connection wait (`maxWait`) and a 5-second execution limit (`timeout`), throwing `P2028` when exceeded.
+Check how timeouts, guarded writes, and upsert conflict errors differ between Prisma 6–7 and Prisma 8:
 
-## Guarded writes and upserts (#22, #24)
+- **Transaction timeouts:** Prisma 6 and 7 default interactive transactions to `maxWait: 2000` ms and `timeout: 5000` ms (`P2028`). Prisma 8's `db.transaction(async (tx) => ...)` has no default timeout unless `{ timeout }` is passed, so a slow call holds locks indefinitely.
+- **Guarded writes on Prisma 6 and 7:** Calling `prisma.x.update({ where: { id, status: "pending" } })` throws `P2025` if the row already changed; `updateMany` returns `{ count }` for the same precondition check.
+- **Prisma 8 `updateFirst` race:** Both `updateFirst` and `deleteFirst` return `null` on no match instead of throwing `P2025`. Without the primary key or a unique field in the filter, `updateFirst` runs `SELECT id` and then `UPDATE` by id alone, letting concurrent workers race on the same row — include `id` or a unique key in the filter, or read with `.forUpdate({ skipLocked: true })` inside a transaction.
+- **Upserts and error codes:** Back every upsert with `@unique` or `@@unique`. Prisma 6 and 7 can fall back to read-then-insert and collide with `P2002` on concurrent first inserts, whereas Prisma 8 uses native `ON CONFLICT` and surfaces `sqlState` `23505` rather than `P2002` — flag leftover `P2002` or `P2025` checks on Prisma 8.
+- **Find:** Callbacks like `$transaction(async () =>`, outer `prisma.` or `db.` calls inside `tx`, `fetch(` or SDK calls inside transactions, Prisma 8 `db.transaction` without `{ timeout }`, `updateFirst` filtering only on non-unique columns, and `P2002` or `P2025` checks on Prisma 8.
+- **Clear:** Writes routed through `tx`, explicit `{ timeout }` on Prisma 8 transactions, `updateFirst` keyed by `id` or backed by `.forUpdate({ skipLocked: true })`, and `sqlState === "23505"` handling on Prisma 8.
 
-Put state preconditions in the write itself instead of checking a flag read earlier in the handler:
+## 4. Manage migrations, direct URLs, and transaction scope by version `[audit]` `#migrations-and-runner-scope`
 
-- **Single-row guards:** Calling `prisma.x.update({ where: { id, status: "pending" } })` throws `P2025` if the row already changed; `updateMany` returns `{ count }` for the same check.
-- **Upserts:** Back every `upsert` with `@unique` or `@@unique`. When Prisma falls back to read-then-insert instead of a native database upsert, concurrent first inserts collide with `P2002` and require a retry.
-- **Find:** `$transaction(async () =>`, calls on `prisma.` inside a `tx` callback, `fetch(` or SDK calls inside `$transaction`, and `upsert(` on unindexed or non-unique fields.
+Core: `#custom-sql-migrations`, `#review-pending-ddl`, `#non-blocking-ddl`, `#versioned-migrations`. Prisma's schema capabilities, connection configuration, and migration transaction scope differ across versions ([migrations-and-ddl.md](../migrations-and-ddl.md#how-each-tool-runs-migrations)):
 
-## Migrations (#11, #12, #14)
+- **SQL-only invariants:** Prisma 6 and 7 lack `CHECK`, triggers, exclusion constraints, and RLS, so draft them with `prisma migrate dev --create-only` (Prisma 7.4+ adds preview `partialIndexes` on Postgres and SQLite — check the installed feature flag and provider before prescribing raw SQL). Prisma 8 declares `@@check(...)`, `@@index(..., where: ...)`, and `@@rls` policy blocks natively; put triggers, views, and generated columns in a `rawSql` step of the planned `migration.ts`.
+- **Direct migration URL on Prisma 7:** Prisma 7 removed `url` and `directUrl` from `schema.prisma` in favor of `datasource.url` in `prisma.config.ts`, which the CLI uses for migrations while runtime uses the driver adapter. Audit `prisma.config.ts` so migrations do not run through a transaction pooler.
+- **Production deploys:** Run `prisma migrate deploy` on Prisma 6 and 7, or `prisma db migrate` on Prisma 8. Never run `prisma db push` (or Prisma 8 `prisma db update`, especially with `--accept-data-loss` or `--delete`) against shared or production databases.
+- **Transaction scope by version:** Prisma 6 through 7.3 (and files Prisma's SQL parser cannot parse) run `migration.sql` as one implicit simple-protocol transaction. Prisma 7.4+ executes statements one by one, so a mid-file failure leaves earlier statements applied (recover with `prisma migrate resolve`, and isolate risky DDL in its own file). Prisma 8 `prisma db migrate` runs all pending migrations in one transaction with an advisory lock and no `lock_timeout`: planned `CHECK` and foreign-key constraints scan immediately, and `CREATE INDEX CONCURRENTLY` fails inside it — build concurrent indexes by hand under their planned names first so `db migrate` skips them.
+- **Auth CLI models and SQLite rebuilds:** Review models generated by Better Auth or Auth.js for permissive defaults and redundant `index: true` flags. When Prisma alters a SQLite column by copying into a new table, verify the SQL keeps hand-added `CHECK` constraints, triggers, and `STRICT`.
+- **Find:** Deploy scripts running `prisma db push` or `prisma db update`, pooled URLs in `prisma.config.ts`, `CREATE INDEX CONCURRENTLY` inside Prisma 8 `migration.ts`, multi-statement risky DDL on Prisma 7.4+, and SQLite table rebuilds dropping hand-added constraints.
+- **Clear:** Direct migration URLs in `prisma.config.ts`, versioned `migrate deploy` or `db migrate` deploys, single-statement concurrent index files on Prisma 6 and 7, and pre-built concurrent indexes on Prisma 8.
 
-Prisma's schema language can't express every SQL invariant, and its migrator behaves differently across versions and engines:
+## 5. Audit datasource settings, pools, timestamps, and column projection `[audit]` `#datasource-pools-and-projection`
 
-- **SQL-only invariants:** Prisma can't declare `CHECK` constraints, partial unique indexes, exclusion constraints, triggers, or RLS policies. Create a draft with `prisma migrate dev --create-only` and add the SQL before applying it.
-- **Production deploys:** Use `prisma migrate deploy` in production and staging; never run `prisma db push` (especially with `--accept-data-loss`) against shared databases.
-- **Non-atomic Postgres migrations:** Current Prisma versions execute statements in `migration.sql` one by one, so a mid-file failure leaves earlier statements applied (recover with `prisma migrate resolve`, and isolate risky DDL in its own file). Older versions — and files Prisma's SQL parser can't parse — run as one implicit transaction; a file holding only `CREATE INDEX CONCURRENTLY` works under both.
-- **Auth CLI models:** Review Prisma models generated by Better Auth or Auth.js for permissive defaults and redundant `index: true` flags.
-- **SQLite rebuilds:** When Prisma alters a SQLite column by copying into a new table, verify the SQL keeps hand-added `CHECK` constraints, triggers, and `STRICT`.
+Core: `#sql-invariants`, `#temporal-types`, `#protect-secrets-and-columns`, `#pools-errors-and-timeouts`. Check these schema-wide datasource settings, pool options, client extensions, and read projections:
 
-## Schema settings (#5, #10, #28)
+- **Prisma relation mode:** Setting `relationMode = "prisma"` emits no database foreign keys (common on PlanetScale and Vitess), letting raw SQL and other clients leave orphans. Require `@@index` on every relation scalar and report the setting once at the datasource.
+- **Multi-file schemas:** Search for `generator` and `datasource` blocks across `prisma/schema/*.prisma` instead of assuming one `schema.prisma`.
+- **Timestamps across versions:** Prisma 6 and 7 map `DateTime` to zoneless `timestamp(3)` on Postgres unless declared `@db.Timestamptz(3)`, and to `DATETIME(3)` on MySQL; flag missing `@db.Timestamptz` on new columns in diffs, not legacy tables or intentional local schedules. Prisma 8 maps `DateTime` to `timestamptz(3)` and indexes foreign keys automatically.
+- **Pool sizing and timeouts:** Prisma 6 reads `connection_limit` and `pool_timeout` from the database URL. Prisma 7 ignores URL parameters and takes driver-adapter options such as `max` and `connectionTimeoutMillis` on `@prisma/adapter-pg`, which waits forever without a connection timeout. Prisma 8 defaults to a max pool size of 10 and takes `poolOptions`.
+- **Client extensions and middleware:** Prisma 6 and 7 `$extends` (which can intercept bulk and raw calls via `$allOperations`) and Prisma 8 `middleware` (`beforeEncode` sees bulk and raw writes) run only on the client that registers them and are not SQL constraints ([modeling-and-primitives.md](../modeling-and-primitives.md#invariants-in-the-schema)).
+- **Explicit column projection:** Reads like `findUnique` and `findMany` without `select` pull every column on the model, risking leaks of password hashes, TOTP secrets, or tokens from credential tables.
+- **Find:** Missing `@@index` under `relationMode = "prisma"`, new Postgres `DateTime` columns missing `@db.Timestamptz(3)` on Prisma 6 or 7, `@prisma/adapter-pg` without `connectionTimeoutMillis`, invariants enforced only in `$extends` or `middleware`, and `findUnique` or `findMany` without `select` on credential or secret tables.
+- **Clear:** Existing legacy `timestamp(3)` tables, intentional local wall-clock schedules paired with an IANA zone, configured adapter or `poolOptions` timeouts, and reads with explicit `select` or `omit` on sensitive models.
 
-Check these datasource, client, and schema-wide settings once per repository:
+## 6. Preserve numeric precision and verify relation loading `[audit]` `#decoding-and-query-shape`
 
-- **`relationMode = "prisma"`:** Emits no database foreign keys (common on PlanetScale/Vitess), so raw SQL and other clients leave orphans. Require `@@index` on every relation scalar and report the setting once at the datasource.
-- **Multi-file schemas:** Search for `generator` and `datasource` across `prisma/schema/*.prisma` instead of assuming one `schema.prisma`.
-- **Timestamps:** Prisma maps `DateTime` to zoneless `timestamp(3)` on Postgres unless declared `@db.Timestamptz(3)`, and to `DATETIME(3)` on MySQL. Flag missing `@db.Timestamptz` on new columns in a diff, not on existing tables.
-- **Pool sizing:** Prisma 6 reads `connection_limit` and `pool_timeout` from the database URL. Prisma 7 ignores those and takes the driver adapter's own options, such as `max` and `connectionTimeoutMillis` for `@prisma/adapter-pg`, which waits forever for a connection unless you set the second.
-- **Query extensions:** Rules in `$extends` run only on the client that registers them and only on intercepted operations ([modeling-and-primitives.md](../modeling-and-primitives.md#invariants-in-the-schema-1)).
-
-## Decoding and query shape (#7, #33)
-
-Prisma returns exact types on model queries, but raw queries and driver adapters still carry precision traps:
+Core: `#lossless-decoding`, `#eliminate-n-plus-one`. Prisma returns exact types on model queries, yet raw queries, driver adapters, and per-row loops still carry precision and round-trip traps:
 
 | Case | Behavior | Fix |
 | --- | --- | --- |
-| `BigInt` and `Decimal` fields | Returned as `bigint` (`JSON.stringify` throws) and `Decimal.js` objects | Serialize as strings in JSON APIs; don't coerce to `Number` |
-| `$queryRaw` aggregates | `int8` returns `BigInt` and `numeric` returns `Decimal` (`Decimal + 30` gives `"3030"`) | Cast in SQL (`::int`, `::float8`) or convert explicitly |
-| `@prisma/adapter-pg` | Overrides `pg` parsers only for dates, times, `numeric`, money, JSON, and `bytea` | Other types still use `pg` globals; `setTypeParser(20, Number)` still rounds `BigInt` |
+| `BigInt` and `Decimal` fields | Returned as `bigint` (`JSON.stringify` throws) and `Decimal.js` (6–7) or `BigNumber` (8) | Serialize as strings in JSON APIs; avoid `Number` coercion and `+` arithmetic (`Decimal + 30` and `BigNumber + 30` concatenate) |
+| `$queryRaw` aggregates (6–7) | Postgres `int8` returns `BigInt` and `numeric` returns `Decimal` | Cast in SQL (`::int`, `::float8`) or convert explicitly |
+| Prisma 8 raw SQL decoding | Decodes each column as the declared type, so reading `bigint` as `'pg/int4@1'` rounds silently | Match the column's real type (`'pg/int8@1'` for `bigint`) |
+| `@prisma/adapter-pg` parsers | Overrides `pg` parsers only for dates, times, `numeric`, money, JSON, and `bytea` | Other types use `pg` globals; `setTypeParser(20, Number)` still rounds `BigInt` |
 
-- **Find:** `for` loops, `Promise.all`, or GraphQL/tRPC resolvers calling `prisma.` once per row.
-- **Clear:** Plain `include`, which loads each relation in one `WHERE fk IN (...)` query.
+Verify relation loading strategy before clearing eager loads, and watch for loops issuing per-row queries:
+
+- **Find:** Queries inside `for` loops, `Promise.all`, or GraphQL and tRPC resolvers calling `prisma.` or `db.` once per row, raw aggregates treated as JS numbers, and Prisma 8 raw queries reading `bigint` as `'pg/int4@1'`.
+- **Clear:** Plain `include` after verifying the relation load strategy (Prisma 6 and 7 load via `WHERE fk IN (...)` or joins under `relationLoadStrategy`; Prisma 8 loads in one statement), and raw queries using matching codecs or explicit SQL casts.

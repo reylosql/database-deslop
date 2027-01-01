@@ -221,18 +221,14 @@ export function LandingPage({ categories, examples }: LandingPageProps) {
                     const example = examples[rule.number];
                     return (
                       <li key={rule.number} id={`rule-${rule.number}`} className="ds-rule">
-                        <div className="ds-rule-top">
+                        <a className="ds-rule-top" href={`#rule-${rule.number}`}>
                           <span className="ds-rule-title">
                             <RichText text={rule.title} />
                           </span>
-                          <a
-                            className="ds-rule-num"
-                            href={`#rule-${rule.number}`}
-                            aria-label={`Rule ${rule.number}`}
-                          >
+                          <span className="ds-rule-num" aria-label={`Rule ${rule.number}`}>
                             #{num}
-                          </a>
-                        </div>
+                          </span>
+                        </a>
                         <p className="ds-rule-text">
                           <RichText text={rule.body} />
                         </p>
@@ -265,7 +261,9 @@ export function LandingPage({ categories, examples }: LandingPageProps) {
                   return (
                     <div key={group} id={groupId} className="ds-dir-group">
                       <div className="ds-dir-group-head">
-                        <span className="ds-dir-group-label">{DESLOP_PACK_GROUP_LABELS[group].title}</span>
+                        <a className="ds-heading-link ds-dir-group-label" href={`#${groupId}`}>
+                          {DESLOP_PACK_GROUP_LABELS[group].title}
+                        </a>
                       </div>
                       <ul className="ds-dir-list">
                         {packs.map((pack) => (

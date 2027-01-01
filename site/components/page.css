@@ -415,6 +415,8 @@
 }
 
 .ds-section-head h2 {
+  flex: 1;
+  min-width: 0;
   margin: 0;
   scroll-margin-top: 4.5rem;
   font-family: var(--font-serif);
@@ -460,15 +462,53 @@
 }
 
 .ds-heading-link {
+  display: block;
   color: inherit;
   text-decoration: none;
 }
 
-.ds-heading-link:hover {
+.ds-heading-link::after {
+  content: '#';
+  display: inline-block;
+  margin-inline-start: 0.38em;
+  font-family: var(--font-code);
+  font-size: 0.78em;
+  font-weight: 450;
+  color: var(--color-fd-muted-foreground);
+  opacity: 0;
+  transition: opacity 130ms, color 130ms;
+}
+
+.ds-heading-link:hover,
+.ds-heading-link:focus-visible {
   text-decoration: underline;
   text-underline-offset: 4px;
   text-decoration-thickness: 1.5px;
   text-decoration-color: color-mix(in oklab, var(--dk-accent) 70%, transparent);
+}
+
+.ds-heading-link code,
+.ds-rule-title code {
+  /* Inline-block prevents the hover underline from cutting through the pill's bottom border. */
+  display: inline-block;
+  line-height: 1.3;
+}
+
+.ds-heading-link:hover::after,
+.ds-heading-link:focus-visible::after {
+  opacity: 0.85;
+}
+
+.dark .ds-heading-link:hover::after,
+.dark .ds-heading-link:focus-visible::after {
+  color: var(--dk-accent);
+  opacity: 0.9;
+}
+
+@media (hover: none) {
+  .ds-heading-link::after {
+    opacity: 0.45;
+  }
 }
 
 .ds-section-range {
@@ -524,6 +564,8 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 1rem;
+  color: inherit;
+  text-decoration: none;
 }
 
 .ds-rule-title {
@@ -533,6 +575,14 @@
   line-height: 1.45;
   letter-spacing: -0.015em;
   color: var(--color-fd-headings);
+}
+
+.ds-rule-top:hover .ds-rule-title,
+.ds-rule-top:focus-visible .ds-rule-title {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-thickness: 1.5px;
+  text-decoration-color: color-mix(in oklab, var(--dk-accent) 70%, transparent);
 }
 
 .ds-rule-num {
@@ -547,7 +597,8 @@
   transition: color 120ms, text-decoration-color 120ms;
 }
 
-.ds-rule-num:hover,
+.ds-rule-top:hover .ds-rule-num,
+.ds-rule-top:focus-visible .ds-rule-num,
 .ds-rule:target .ds-rule-num {
   color: var(--color-fd-headings);
   text-decoration: underline;
@@ -556,7 +607,8 @@
   text-underline-offset: 3px;
 }
 
-.dark .ds-rule-num:hover,
+.dark .ds-rule-top:hover .ds-rule-num,
+.dark .ds-rule-top:focus-visible .ds-rule-num,
 .dark .ds-rule:target .ds-rule-num {
   color: var(--dk-accent);
   text-decoration: none;
@@ -701,6 +753,7 @@
 }
 
 .ds-dir-group-label {
+  flex: 1;
   font-family: var(--font-code);
   font-size: 0.75rem;
   font-weight: 550;
@@ -708,6 +761,10 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--color-fd-muted-foreground);
+}
+
+.ds-dir-group-label::after {
+  font-size: 0.92em;
 }
 
 .ds-dir-group-count {

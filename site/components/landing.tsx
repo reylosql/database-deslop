@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import {
-  DESLOP_CORE_GUIDES,
   DESLOP_INSTALL_TABS,
   DESLOP_PACK_GROUP_LABELS,
   DESLOP_PACK_GROUP_ORDER,
@@ -235,8 +234,8 @@ export function LandingPage({ categories, examples }: LandingPageProps) {
               </div>
 
               <p className="ds-section-intro">
-                Each dialect, ORM, driver, and platform pack holds its own numbered rules and <code>.md</code>{' '}
-                endpoint, so agents load only what the repository uses.
+                Stack-specific rules for your database, ORM, driver, and host. Agents load only the packs your repo
+                uses.
               </p>
 
               <div className="ds-pack-groups" data-pack-directory="">
@@ -273,26 +272,9 @@ export function LandingPage({ categories, examples }: LandingPageProps) {
                   );
                 })}
               </div>
-
-              <div className="ds-core-guides">
-                <span className="ds-core-guides-label">Core SQL reference guides (Markdown):</span>
-                <div className="ds-core-guides-list">
-                  {DESLOP_CORE_GUIDES.map((guide) => (
-                    <a
-                      key={guide.file}
-                      className="ds-core-guide-link"
-                      href={guide.rawUrl}
-                      rel="noreferrer noopener"
-                      target="_blank"
-                    >
-                      {guide.label}
-                    </a>
-                  ))}
-                </div>
-              </div>
             </section>
 
-            {categories.map((category, categoryIdx) => (
+            {categories.map((category) => (
               <section key={category.id} className="ds-section ds-section-chapter" aria-labelledby={category.id}>
                 <div className="ds-section-head">
                   <h2 id={category.id}>
@@ -303,19 +285,12 @@ export function LandingPage({ categories, examples }: LandingPageProps) {
                   <span className="ds-section-range">{category.range}</span>
                 </div>
 
-                {categoryIdx === 0 ? (
-                  <p className="ds-section-intro">
-                    Rules marked <span className="ds-rule-scope-inline">design</span> apply to new tables and columns;
-                    all other rules apply to existing code as well.
-                  </p>
-                ) : null}
-
                 <ol className="ds-rule-list">
                   {category.rules.map((rule) => {
                     const num = String(rule.number).padStart(2, '0');
                     const example = examples[rule.slug];
                     return (
-                      <li key={rule.slug} id={rule.slug} data-scope={rule.tag} className="ds-rule">
+                      <li key={rule.slug} id={rule.slug} className="ds-rule">
                         {rule.subSlugs.map((sub) => (
                           <span key={sub} id={sub} className="ds-rule-alias" aria-hidden="true" />
                         ))}
@@ -323,18 +298,8 @@ export function LandingPage({ categories, examples }: LandingPageProps) {
                           <span className="ds-rule-title">
                             <RichText text={rule.title} />
                           </span>
-                          <span className="ds-rule-meta">
-                            {rule.tag === 'design' ? (
-                              <span
-                                className="ds-rule-scope"
-                                title="Applies to new tables and columns, not existing schema"
-                              >
-                                design
-                              </span>
-                            ) : null}
-                            <span className="ds-rule-num" aria-label={`Rule ${rule.number}`}>
-                              #{num}
-                            </span>
+                          <span className="ds-rule-num" aria-label={`Rule ${rule.number}`}>
+                            #{num}
                           </span>
                         </a>
                         <p className="ds-rule-text">

@@ -167,7 +167,7 @@ function rewriteGuideLinks(raw: string): string {
  *   `/guides/<file>` (checked by `darjeeling-check-links`).
  */
 function rewritePackLinks(raw: string, mode: 'markdown' | 'html'): string {
-  let out = raw.replace(
+  return raw.replace(
     /\[([^\]]+)\]\(\.\.\/([^)#\s]+)(#[^)\s]+)?\)/g,
     (_match, label: string, rel: string, hash: string | undefined) => {
       const suffix = hash ?? '';
@@ -185,13 +185,6 @@ function rewritePackLinks(raw: string, mode: 'markdown' | 'html'): string {
       return `[${displayLabel}](${DESLOP_REFS_BASE_URL}/${rel}${suffix})`;
     },
   );
-  if (mode === 'html') {
-    out = out.replace(/^Core:\s+((?:`#[a-z0-9-]+`(?:,\s*)?)+)\./gm, (_m, refs: string) => {
-      const linked = refs.replace(/`#([a-z0-9-]+)`/g, '[`#$1`](/#$1)');
-      return `Core: ${linked}.`;
-    });
-  }
-  return out;
 }
 
 /** `SKILL.md` with absolute `.md` links, for `/index.md` and `/llms-full.txt`. */
@@ -508,12 +501,49 @@ export async function loadPackPage(slug: string): Promise<ParsedPackPage | null>
   const flushRule = async () => {
     if (!currentRule) return;
     usedIds.add(currentRule.slug);
-    const blocks = await parseBlocks(currentRule.lines, usedIds, []);
+
+    // Extract leading `Core: \`#slug1\`, \`#slug2\`.` for quiet HTML backlinks while keeping prose clean.
+    const coreSlugs: string[] = [];
+    const ruleLines = [...currentRule.lines];
+    for (let i = 0; i < ruleLines.length; i++) {
+      const trimmed = ruleLines[i]!.trim();
+      if (trimmed === '') continue;
+      const coreMatch = /^Core:\s+((?:`#[a-z0-9-]+`(?:,\s*)?)+)\.\s*(.*)$/.exec(trimmed);
+      if (coreMatch) {
+        for (const m of coreMatch[1]!.matchAll(/`#([a-z0-9-]+)`/g)) {
+          coreSlugs.push(m[1]!);
+        }
+        ruleLines[i] = coreMatch[2]!;
+      }
+      break;
+    }
+
+    const rawBlocks = await parseBlocks(ruleLines, usedIds, []);
+
+    // Keep agent-facing Find/Clear grep checklists in `/<slug>.md`, and strip them from the human HTML view.
+    const blocks: PackDocBlock[] = [];
+    for (const block of rawBlocks) {
+      if (block.type === 'list') {
+        const kept = block.items.filter((item) => !/^\*\*(?:Find|Clear):\*\*/.test(item.text.trim()));
+        if (kept.length === 0) {
+          const prev = blocks[blocks.length - 1];
+          if (prev?.type === 'paragraph' && prev.text.endsWith(':')) {
+            prev.text = `${prev.text.slice(0, -1)}.`;
+          }
+          continue;
+        }
+        blocks.push({ ...block, items: kept });
+      } else {
+        blocks.push(block);
+      }
+    }
+
     rules.push({
       number: currentRule.number,
       slug: currentRule.slug,
       title: currentRule.title,
       tag: currentRule.tag,
+      coreSlugs,
       blocks,
     });
     toc.push({

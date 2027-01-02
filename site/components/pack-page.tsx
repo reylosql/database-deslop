@@ -244,24 +244,14 @@ export function PackPage({ data }: { data: ParsedPackPage }) {
                   {data.rules.map((rule) => {
                     const num = String(rule.number).padStart(2, '0');
                     return (
-                      <li key={rule.slug} id={rule.slug} data-scope={rule.tag} className="ds-rule ds-pack-rule">
+                      <li key={rule.slug} id={rule.slug} className="ds-rule ds-pack-rule">
                         <h2 className="ds-pack-rule-h2">
                           <a className="ds-rule-top" href={`#${rule.slug}`}>
                             <span className="ds-rule-title">
                               <RichText text={rule.title} />
                             </span>
-                            <span className="ds-rule-meta">
-                              {rule.tag === 'design' ? (
-                                <span
-                                  className="ds-rule-scope"
-                                  title="Applies to new tables and columns, not existing schema"
-                                >
-                                  design
-                                </span>
-                              ) : null}
-                              <span className="ds-rule-num" aria-label={`Rule ${rule.number}`}>
-                                #{num}
-                              </span>
+                            <span className="ds-rule-num" aria-label={`Rule ${rule.number}`}>
+                              #{num}
                             </span>
                           </a>
                         </h2>
@@ -270,6 +260,16 @@ export function PackPage({ data }: { data: ParsedPackPage }) {
                             <PackBlock key={i} block={block} />
                           ))}
                         </div>
+                        {rule.coreSlugs.length > 0 ? (
+                          <div className="ds-pack-rule-refs">
+                            <span className="ds-pack-rule-refs-label">Core</span>
+                            {rule.coreSlugs.map((refSlug) => (
+                              <a key={refSlug} className="ds-pack-rule-ref" href={`/#${refSlug}`}>
+                                #{refSlug}
+                              </a>
+                            ))}
+                          </div>
+                        ) : null}
                       </li>
                     );
                   })}

@@ -383,15 +383,14 @@
 /* ── Inline code styling across the memo ──────────────────────────────────────────────────── */
 
 .ds-article code:not(.ds-pre code):not(.ds-install-cmd):not(.ds-usage-pre code) {
-  padding: 0.08em 0.32em;
+  padding: 0.06em 0.28em;
   border-radius: 4px;
-  background: color-mix(in oklab, var(--color-fd-muted) 88%, transparent);
-  border: 1px solid color-mix(in oklab, var(--color-fd-border) 42%, transparent);
+  background: color-mix(in oklab, var(--color-fd-muted) 58%, transparent);
   font-family: var(--font-code);
   font-size: 0.84em;
   font-weight: 450;
   color: var(--color-fd-headings);
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 /* ── Category sections & flush-left numbered rules ────────────────────────────────────────── */
@@ -595,36 +594,6 @@
   text-underline-offset: 4px;
   text-decoration-thickness: 1.5px;
   text-decoration-color: color-mix(in oklab, var(--dk-accent) 70%, transparent);
-}
-
-.ds-rule-meta {
-  flex: none;
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.5rem;
-}
-
-.ds-rule-scope,
-.ds-rule-scope-inline {
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  /* 1px bottom padding lifts the 11px monospace label to centre its cap band in the 18px pill (ink-align.mjs). */
-  padding: 0 0.375rem 1px;
-  border: 1px solid var(--color-fd-border);
-  border-radius: 4px;
-  background: color-mix(in oklab, var(--color-fd-muted) 80%, transparent);
-  font-family: var(--font-code);
-  font-size: 0.6875rem;
-  font-weight: 500;
-  line-height: 16px;
-  letter-spacing: 0.02em;
-  color: var(--color-fd-muted-foreground);
-  vertical-align: middle;
-}
-
-.ds-rule-scope {
-  transform: translateY(-1px);
 }
 
 .ds-rule-num {
@@ -884,47 +853,6 @@
   white-space: nowrap;
 }
 
-.ds-core-guides {
-  margin: 1.75rem 0 0;
-  padding-top: 1.125rem;
-  border-top: 1px solid color-mix(in oklab, var(--color-fd-border) 65%, transparent);
-  font-size: 0.8125rem;
-  line-height: 1.65;
-  color: var(--color-fd-muted-foreground);
-}
-
-.ds-core-guides-label {
-  display: block;
-  margin-bottom: 0.4375rem;
-  color: var(--color-fd-muted-foreground);
-}
-
-.ds-core-guides-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.375rem 1.25rem;
-}
-
-.ds-core-guide-link {
-  font-family: var(--font-code);
-  font-size: 0.78125rem;
-  color: var(--color-fd-foreground);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-decoration-thickness: 1.5px;
-  text-decoration-color: color-mix(in oklab, var(--dk-accent) 68%, transparent);
-  transition: color 120ms, text-decoration-color 120ms;
-}
-
-.ds-core-guide-link:hover {
-  color: var(--color-fd-headings);
-  text-decoration-color: var(--dk-accent);
-}
-
-.dark .ds-core-guide-link:hover {
-  color: var(--dk-accent);
-}
-
 .ds-pack-icon {
   flex: none;
   width: 13px;
@@ -938,6 +866,9 @@
 }
 
 .ds-pack-header h1 code {
+  padding: 0.08em 0.32em;
+  background: color-mix(in oklab, var(--color-fd-muted) 88%, transparent);
+  border: 1px solid color-mix(in oklab, var(--color-fd-border) 42%, transparent);
   font-family: var(--font-code);
   font-size: 0.82em;
   font-weight: 540;
@@ -987,6 +918,44 @@
 
 .ds-pack-rule-body > :last-child {
   margin-bottom: 0;
+}
+
+.ds-pack-rule-refs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  margin-top: 1rem;
+  font-family: var(--font-code);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+.ds-pack-rule-refs-label {
+  font-size: 0.6875rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: color-mix(in oklab, var(--color-fd-muted-foreground) 72%, transparent);
+}
+
+.ds-pack-rule-ref {
+  color: var(--color-fd-muted-foreground);
+  text-decoration: none;
+  transition: color 120ms;
+}
+
+.ds-pack-rule-ref:hover {
+  color: var(--color-fd-headings);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1.5px;
+  text-decoration-color: var(--dk-accent);
+}
+
+.dark .ds-pack-rule-ref:hover {
+  color: var(--dk-accent);
+  text-decoration: none;
 }
 
 .ds-pack-appendix {
@@ -1143,6 +1112,11 @@
 
 .ds-md-table tr:last-child td {
   border-bottom: 0;
+}
+
+.ds-md-table code {
+  overflow-wrap: normal;
+  word-break: normal;
 }
 
 /* Bottom sibling extension-pack switcher */

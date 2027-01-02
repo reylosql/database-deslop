@@ -98,6 +98,7 @@ export type PackRule = {
   slug: string;
   title: string;
   tag: RuleTag;
+  coreSlugs: string[];
   blocks: PackDocBlock[];
 };
 
@@ -181,21 +182,21 @@ export const DESLOP_PACKS: readonly DeslopPackMeta[] = [
     label: 'Postgres',
     group: 'dialect',
     file: 'dialect/postgres.md',
-    scope: 'Postgres 14–18 & MVCC',
+    scope: '14–18, locks, & MVCC',
   },
   {
     slug: 'mysql',
     label: 'MySQL',
     group: 'dialect',
     file: 'dialect/mysql.md',
-    scope: 'MySQL 8.0–8.4 & InnoDB',
+    scope: '8.0–8.4, InnoDB, & utf8mb4',
   },
   {
     slug: 'sqlite',
     label: 'SQLite',
     group: 'dialect',
     file: 'dialect/sqlite.md',
-    scope: 'SQLite, D1, & libSQL',
+    scope: 'STRICT, WAL, & D1 / libSQL',
   },
   // ORMs
   {
@@ -203,49 +204,49 @@ export const DESLOP_PACKS: readonly DeslopPackMeta[] = [
     label: 'Prisma',
     group: 'orm',
     file: 'orm/prisma.md',
-    scope: 'Prisma 6, 7, & 8',
+    scope: 'v6–8, Migrate, & filters',
   },
   {
     slug: 'drizzle',
     label: 'Drizzle',
     group: 'orm',
     file: 'orm/drizzle.md',
-    scope: 'Drizzle ORM 0.3x–1.0',
+    scope: 'v0.3x–1.0 & drizzle-kit',
   },
   {
     slug: 'kysely',
     label: 'Kysely',
     group: 'orm',
     file: 'orm/kysely.md',
-    scope: 'Kysely 0.27–0.29',
+    scope: 'v0.27–0.29 & Migrator',
   },
   {
     slug: 'knex',
     label: 'Knex',
     group: 'orm',
     file: 'orm/knex.md',
-    scope: 'Knex 2–3 & tarn pools',
+    scope: 'v2–3 & tarn pools',
   },
   {
     slug: 'typeorm',
     label: 'TypeORM',
     group: 'orm',
     file: 'orm/typeorm.md',
-    scope: 'TypeORM 0.3 & 1.1',
+    scope: 'v0.3 & 1.1 DataSource',
   },
   {
     slug: 'sequelize',
     label: 'Sequelize',
     group: 'orm',
     file: 'orm/sequelize.md',
-    scope: 'Sequelize 6',
+    scope: 'v6 hooks & includes',
   },
   {
     slug: 'mikro-orm',
     label: 'MikroORM',
     group: 'orm',
     file: 'orm/mikro-orm.md',
-    scope: 'MikroORM 5–6',
+    scope: 'v5–6 & Unit of Work',
   },
   {
     slug: 'reylo',
@@ -261,7 +262,7 @@ export const DESLOP_PACKS: readonly DeslopPackMeta[] = [
     monoLabel: true,
     group: 'driver',
     file: 'driver/pg.md',
-    scope: 'node-postgres 8.x',
+    scope: 'node-postgres v8',
   },
   {
     slug: 'postgres-js',
@@ -269,7 +270,7 @@ export const DESLOP_PACKS: readonly DeslopPackMeta[] = [
     monoLabel: true,
     group: 'driver',
     file: 'driver/postgres-js.md',
-    scope: 'postgres 3.x & 4.2',
+    scope: 'v3 & 4.2 tagged SQL',
   },
   {
     slug: 'mysql2',
@@ -277,7 +278,7 @@ export const DESLOP_PACKS: readonly DeslopPackMeta[] = [
     monoLabel: true,
     group: 'driver',
     file: 'driver/mysql2.md',
-    scope: 'mysql2 3.x & promise',
+    scope: 'v3 pools & prepared SQL',
   },
   {
     slug: 'better-sqlite3',
@@ -301,7 +302,7 @@ export const DESLOP_PACKS: readonly DeslopPackMeta[] = [
     monoLabel: true,
     group: 'driver',
     file: 'driver/libsql.md',
-    scope: 'Turso & libSQL 0.18',
+    scope: 'Turso & HTTP batches',
   },
   {
     slug: 'supabase-js',
@@ -309,7 +310,7 @@ export const DESLOP_PACKS: readonly DeslopPackMeta[] = [
     monoLabel: true,
     group: 'driver',
     file: 'driver/supabase-js.md',
-    scope: 'PostgREST client 2.x',
+    scope: 'PostgREST v2 & RPCs',
   },
   {
     slug: 'planetscale',
@@ -317,7 +318,7 @@ export const DESLOP_PACKS: readonly DeslopPackMeta[] = [
     monoLabel: false,
     group: 'driver',
     file: 'driver/planetscale.md',
-    scope: 'Vitess HTTP 1.19 & 2.0',
+    scope: 'Vitess HTTP v1.19 & 2.0',
   },
   // Platforms
   {
@@ -346,7 +347,7 @@ export const DESLOP_PACKS: readonly DeslopPackMeta[] = [
     label: 'PgBouncer',
     group: 'platform',
     file: 'platform/pgbouncer.md',
-    scope: 'Poolers, Supavisor, & Neon',
+    scope: 'Transaction pooling & Neon',
   },
 ];
 
@@ -441,11 +442,11 @@ export const DESLOP_INSTALL_TABS: InstallTab[] = [
   },
 ];
 
-export const DESLOP_USAGE_PROMPTS = `# PR or branch diff review
-Audit the schema, migrations, and queries in this diff with database-deslop.
+export const DESLOP_USAGE_PROMPTS = `# Review a branch
+Audit the schema, migrations, and queries in this branch with database-deslop.
 
 # Full codebase audit
-Audit our database layer with database-deslop and rank confirmed defects.
+Audit this codebase's database layer with database-deslop.
 
-# Schema design
-Design billing and webhook tables with database-deslop and SQL fixtures.`;
+# Design a schema
+Design billing and webhook tables with database-deslop.`;
